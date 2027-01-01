@@ -1,0 +1,94 @@
+/// A disposable, deterministic timed interception experiment.
+namespace interception
+
+/// Times are offsets within a tick; the deadline is inclusive.
+@derive(Copy, Eq, Show)
+pub struct Input { has_action: bool, arrival: u64, aim: i64 }
+
+@derive(Copy, Eq, Show)
+pub enum Outcome { Hit, Late, WrongPosition, NoAction }
+
+@derive(Copy, Eq, Show)
+pub struct State { tick: u64, target: i64, hits: u64, misses: u64 }
+
+/// Only the current resolved tick is exposed, never upcoming inputs.
+@derive(Copy, Eq, Show)
+pub struct View { tick: u64, target: i64, outcome: Outcome, hits: u64, misses: u64 }
+
+pub fn initial() -> State { State { tick: 0, target: 0, hits: 0, misses: 0 } }
+
+pub fn step(s: State, input: Input) -> (State, View) {
+    let outcome = if !input.has_action || input.arrival > 9 { Outcome.NoAction } else if input.arrival > 5 {
+        Outcome.Late
+    } else if input.aim == s.target { Outcome.Hit } else { Outcome.WrongPosition }
+    let hits = s.hits + if outcome == Outcome.Hit { 1u64 } else { 0u64 }
+    let misses = s.misses + if outcome == Outcome.Hit { 0u64 } else { 1u64 }
+    let view = View { tick: s.tick, target: s.target, outcome, hits, misses }
+    let next = State { tick: s.tick + 1, target: s.target + 1, hits, misses }
+    (next, view)
+}
+
+fn batch(trace: bool) -> State {
+    let s = initial()
+    for tick in 0u64..4u64 {
+        // The script aims at the visible target but its third action arrives late.
+        let arrival = if tick == 2 { 6u64 } else { 5u64 }
+        let (next, view) = step(s, Input { has_action: true, arrival, aim: s.target })
+        if trace { dbg(view) }
+        s = next
+    }
+    dbg(s)
+    s
+}
+
+test "deadline, scoring and absent action" {
+    let (a, av) = step(initial(), Input { has_action: true, arrival: 4, aim: 0 })
+    assert av.outcome == Outcome.Hit
+    assert a.hits == 1 && a.misses == 0
+    let (b, bv) = step(a, Input { has_action: true, arrival: 5, aim: 1 })
+    assert bv.outcome == Outcome.Hit
+    let (c, cv) = step(b, Input { has_action: true, arrival: 6, aim: 2 })
+    assert cv.outcome == Outcome.Late
+    let (d, dv) = step(c, Input { has_action: false, arrival: 0, aim: 3 })
+    assert dv.outcome == Outcome.NoAction
+    let (e, ev) = step(d, Input { has_action: true, arrival: 5, aim: 0 })
+    assert ev.outcome == Outcome.WrongPosition
+    assert e == State { tick: 5, target: 5, hits: 2, misses: 3 }
+}
+
+test "recorded inputs replay states and views without future information" {
+    let inputs = [Input { has_action: true, arrival: 5, aim: 0 }, Input { has_action: true, arrival: 6, aim: 1 }, Input { has_action: false, arrival: 0, aim: 0 }]
+    let original = initial()
+    let states = Vec.new<State>()
+    let views = Vec.new<View>()
+    for input in inputs {
+        let (next, view) = step(original, input)
+        states.push(next)
+        views.push(view)
+        original = next
+    }
+    assert views[0] == View { tick: 0, target: 0, outcome: Outcome.Hit, hits: 1, misses: 0 }
+    assert views[1] == View { tick: 1, target: 1, outcome: Outcome.Late, hits: 1, misses: 1 }
+    assert views[2] == View { tick: 2, target: 2, outcome: Outcome.NoAction, hits: 1, misses: 2 }
+    let replay = initial()
+    for i in 0u64..3u64 {
+        let (next, view) = step(replay, inputs[i])
+        assert next == states[i] && view == views[i]
+        replay = next
+    }
+    assert replay == State { tick: 3, target: 3, hits: 1, misses: 2 }
+    // An action arriving in a future tick is indistinguishable from no action now.
+    let (a, av) = step(initial(), Input { has_action: true, arrival: 10, aim: 0 })
+    let (b, bv) = step(initial(), Input { has_action: false, arrival: 0, aim: 0 })
+    assert a == b && av == bv
+}
+
+test "batch trace on" {
+    let s = batch(true)
+    assert s == State { tick: 4, target: 4, hits: 3, misses: 1 }
+}
+
+test "batch trace off" {
+    let s = batch(false)
+    assert s == State { tick: 4, target: 4, hits: 3, misses: 1 }
+}
