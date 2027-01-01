@@ -1,0 +1,9 @@
+/// The first dungeon's rules will live here. `caps: []` in `package.blood` means they can use no
+/// clock, file, network or random source of the host, so a game depends only on its starting
+/// number and the player's actions.
+namespace dungeon
+
+// `blood test` fails when a workspace has no tests. The game's first test replaces this one.
+test "the workspace runs its tests" {
+    assert "dungeon".len() == 7u64
+}
