@@ -22,6 +22,8 @@ You can brute-force your way through, but it costs you. Looking around, reading 
 - The same starting number always gives the same dungeon, so every player can face identical games.
 - It runs without graphics. A plain view lets a person play it or watch a replay.
 
+The separate [hidden-bid duel experiment](hidden-bid-duel.md) explores simultaneous reveal; it does not change this dungeon's turn-based design.
+
 ## The world's rules
 
 These never change. The player is told none of them.

@@ -1,0 +1,7 @@
+Package {
+    name: "duel_batch"
+    version: "0.0.0"
+    entry: "duel_batch.main"
+    caps: [.Env, .Stdio]
+    deps: [Dep { name: "duel" }]
+}
