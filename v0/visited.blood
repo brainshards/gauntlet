@@ -1,0 +1,149 @@
+namespace v0
+
+// Independent of the unchanged short-memory learner.
+priv const VISITED_WIDTH: u64 = 106
+@derive(Copy)
+priv struct VisitedExample { x: [f64; 106], action: u64 }
+priv struct VisitedNet { w: [f64; 5406] }
+
+// The eight added inputs are visited N/E/S/W, then first-entry N/E/S/W.
+fn visited_inputs(h: [View], actions: [Action]) -> [f64; 106] {
+    let x: [f64; 106] = [0.0; 106]
+    let base = memory_inputs(h, actions)
+    for i in 0..98 { x[i] = base[i] }
+    let here = h[h.len() - 1]
+    let back = homeward(h)
+    for d in 0..4 {
+        if has_exit(here.exits, d) {
+            x[98 + d] = bit(first_seen(h, here.east + dx(d), here.north + dy(d)) < h.len())
+            x[102 + d] = bit(back == d)
+        }
+    }
+    x
+}
+
+@overflow(wrap)
+fn visited_initial() -> VisitedNet {
+    let n = VisitedNet { w: [0.0; 5406] }
+    let r: u64 = 12345
+    for i in 0..5406 {
+        r = r * 6364136223846793005 + 1442695040888963407
+        n.w[i] = ((r >> 32) % 2001).to_f64() / 100000.0 - 0.01
+    }
+    n
+}
+fn visited_scores(n: VisitedNet, x: [f64; 106]) -> [f64; 51] {
+    let s: [f64; 51] = [0.0; 51]
+    for a in 0..51 { for i in 0..VISITED_WIDTH { s[a] = s[a] + n.w[a * VISITED_WIDTH + i] * x[i] } }
+    s
+}
+fn visited_select(n: VisitedNet, h: [View], actions: [Action]) -> Action {
+    let s = visited_scores(n, visited_inputs(h, actions))
+    let best = 0
+    for a in 1..51 { if s[a] > s[best] { best = a } }
+    choices()[best]
+}
+fn visited_train() -> VisitedNet {
+    let data = Vec.new<VisitedExample>()
+    for seed in 0..LADDER_DEMOS {
+        let s = start(seed, Mode.Training)
+        let h = [observe(s)].to_vec()
+        let actions = Vec.new<Action>()
+        let e = newcomer()
+        while observe(s).outcome == Outcome.Playing {
+            let a = expert(mut e, observe(s))
+            let label = ladder_label(a)
+            assert label < 51
+            data.push(VisitedExample { x: visited_inputs(h, actions), action: label })
+            actions.push(a); s = step(s, a); h.push(observe(s))
+        }
+    }
+    let n = visited_initial()
+    for _ in 0..3 { for e in data {
+        let s = visited_scores(n, e.x)
+        for a in 0..51 {
+            let delta = s[a] - bit(a == e.action)
+            for i in 0..VISITED_WIDTH { n.w[a * VISITED_WIDTH + i] = n.w[a * VISITED_WIDTH + i] - 0.01 * delta * e.x[i] }
+        }
+    } }
+    n
+}
+fn visited_play(seed: u64, n: VisitedNet) -> MemoryRun {
+    let s = start(seed, Mode.Test)
+    let h = [observe(s)].to_vec()
+    let actions = Vec.new<Action>()
+    let unchanged: u64 = 0
+    let return_two: u64 = 0
+    while observe(s).outcome == Outcome.Playing {
+        let x = visited_inputs(h, actions)
+        if x[96] == 1.0 { unchanged = unchanged + 1 }
+        if x[97] == 1.0 { return_two = return_two + 1 }
+        let a = visited_select(n, h, actions)
+        actions.push(a); s = step(s, a); h.push(observe(s))
+    }
+    let v = observe(s)
+    MemoryRun { result: Result { won: score(s), deaths: if v.health == 0 { 1 } else { 0 }, timeout: if v.health > 0 && v.outcome == Outcome.Lost { 1 } else { 0 }, turns: v.turns }, unchanged, return_two }
+}
+
+test "visited features follow visible history and reset" {
+    let a = observe(start(0, Mode.Training))
+    for d in 0..4 { set(mut a.exits, d, true) }
+    let b = a; b.north = b.north + 1
+    let c = b; c.east = c.east + 1
+    let d = a; d.east = d.east + 1
+    let x = visited_inputs([a], [])
+    for i in 98..106 { assert x[i] == 0.0 }
+    let x = visited_inputs([a, b], [Action.North])
+    assert x[98] == 0.0 && x[99] == 0.0 && x[100] == 1.0 && x[101] == 0.0
+    assert x[102] == 0.0 && x[103] == 0.0 && x[104] == 1.0 && x[105] == 0.0
+    // Re-enter b from the east: its first entry remains from the south.
+    let x = visited_inputs([a, b, c, d, a, d, c, b], [Action.North, Action.East, Action.South, Action.West, Action.East, Action.North, Action.West])
+    assert x[99] == 1.0 && x[100] == 1.0 && x[103] == 0.0 && x[104] == 1.0
+    let closed = b; set(mut closed.exits, 2, false)
+    let x = visited_inputs([a, closed], [Action.North])
+    assert x[100] == 0.0 && x[104] == 0.0
+    let reset = visited_inputs([a], [])
+    for i in 98..106 { assert reset[i] == 0.0 }
+    let matched = false
+    for seed in 0..64 {
+        let s = start(seed, Mode.Training); let t = start(seed, Mode.Test)
+        if observe(s) == observe(t) {
+            assert s != t
+            assert visited_inputs([observe(s), observe(s)], [Action.Wait]) == visited_inputs([observe(t), observe(t)], [Action.Wait])
+            matched = true
+        }
+    }
+    assert matched
+}
+
+test "visited paired development experiment" {
+    let control = memory_train()
+    let variant = visited_train(); let again = visited_train()
+    assert variant.w == again.w
+    let first = visited_play(1000, variant); let replay = visited_play(1000, again)
+    assert first.result == replay.result && first.unchanged == replay.unchanged && first.return_two == replay.return_two
+    let unused = ladder_initial(true, false)
+    let totals: [Result; 4] = [Result { won: 0, deaths: 0, timeout: 0, turns: 0 }; 4]
+    let repeats: [u64; 2] = [0; 2]
+    let paired: [u64; 6] = [0; 6]
+    for seed in 1000..2000 {
+        let a = visited_play(seed, variant)
+        let c = memory_play(seed, unused, control, true)
+        let br = from_frames(play(seed, Mode.Test, Script.Brute))
+        let ig = from_frames(play(seed, Mode.Test, Script.Ignore))
+        add(mut totals[0], a.result); add(mut totals[1], c.result)
+        add(mut totals[2], br); add(mut totals[3], ig)
+        if a.result.timeout == 1 { repeats[0] = repeats[0] + a.return_two }
+        if c.result.timeout == 1 { repeats[1] = repeats[1] + c.return_two }
+        if a.result.won == 1 && c.result.won == 0 { paired[0] = paired[0] + 1 }
+        if a.result.won == 0 && c.result.won == 1 { paired[1] = paired[1] + 1 }
+        if a.result.won == 1 && br.won == 0 { paired[2] = paired[2] + 1 }
+        if a.result.won == 0 && br.won == 1 { paired[3] = paired[3] + 1 }
+        if a.result.won == 1 && ig.won == 0 { paired[4] = paired[4] + 1 }
+        if a.result.won == 0 && ig.won == 1 { paired[5] = paired[5] + 1 }
+    }
+    assert totals[1].won == 428 && totals[1].deaths == 286 && totals[1].timeout == 286
+    for i in 0..4 { dbg(totals[i]) }
+    for i in 0..2 { dbg(repeats[i]) }
+    for i in 0..6 { dbg(paired[i]) }
+}
