@@ -8,6 +8,13 @@ priv struct MemoryNet { w: [f64; 4998] }
 @derive(Copy, Show)
 priv struct MemoryRun { result: Result, unchanged: u64, return_two: u64 }
 
+// Ignore only the clock: otherwise successive observations can never match.
+fn memory_same_view(a: View, b: View) -> bool {
+    let left = a; let right = b
+    left.turns = 0; right.turns = 0
+    left == right
+}
+
 // h contains decision views up to and including the current view. Actions contain
 // the actions actually taken between these views, not the expert's suggestions.
 fn memory_inputs(h: [View], actions: [Action]) -> [f64; 98] {
@@ -17,8 +24,8 @@ fn memory_inputs(h: [View], actions: [Action]) -> [f64; 98] {
     if actions.len() == 0 { x[95] = 1.0 }
     else { x[44 + ladder_label(actions[actions.len() - 1])] = 1.0 }
     let n = h.len()
-    if n >= 2 { x[96] = bit(h[n - 1] == h[n - 2]) }
-    if n >= 3 { x[97] = bit(h[n - 1] == h[n - 3]) }
+    if n >= 2 { x[96] = bit(memory_same_view(h[n - 1], h[n - 2])) }
+    if n >= 3 { x[97] = bit(memory_same_view(h[n - 1], h[n - 3])) }
     x
 }
 
@@ -87,16 +94,23 @@ fn memory_play(seed: u64, control: LadderNet, n: MemoryNet, variant: bool) -> Me
 
 test "memory scripted histories reset and observation isolation" {
     let a = observe(start(0, Mode.Training))
-    let b = a; b.east = b.east + 1
+    let a1 = a; a1.turns = a.turns + 1
+    let a2 = a; a2.turns = a.turns + 2
+    let b1 = a1; b1.east = b1.east + 1
+    let hurt = a1; hurt.health = hurt.health - 1
     let x = memory_inputs([a], [])
     assert x[95] == 1.0 && x[96] == 0.0 && x[97] == 0.0
     for i in 44..95 { assert x[i] == 0.0 }
-    let x = memory_inputs([a, a], [Action.North])
+    // A failed move leaves the visible state unchanged except for the clock.
+    let x = memory_inputs([a, a1], [Action.North])
     assert x[44] == 1.0 && x[95] == 0.0 && x[96] == 1.0 && x[97] == 0.0
-    let x = memory_inputs([a, b, a], [Action.North, Action.South])
+    // A move away and back restores the first observation, but not the second.
+    let x = memory_inputs([a, b1, a2], [Action.North, Action.South])
     assert x[46] == 1.0 && x[44] == 0.0 && x[96] == 0.0 && x[97] == 1.0
-    let x = memory_inputs([a, a, a], [Action.Wait, Action.Read])
+    let x = memory_inputs([a, a1, a2], [Action.Wait, Action.Read])
     assert x[94] == 1.0 && x[96] == 1.0 && x[97] == 1.0
+    let x = memory_inputs([a, hurt], [Action.Wait])
+    assert x[96] == 0.0 && x[97] == 0.0
     let reset = memory_inputs([a], [])
     assert reset == memory_inputs([a], []) && reset[95] == 1.0 && reset[94] == 0.0 && reset[96] == 0.0 && reset[97] == 0.0
     let matched = false
