@@ -1,0 +1,84 @@
+namespace v0
+
+// Labels 1–16 are exactly the jar throws in choices() order.
+fn jar_label(a: Action) -> u64 {
+    for i in 19..35 { if choices()[i] == a { return i - 18 } }
+    0
+}
+
+fn jar_teacher_select(advised: Action, history: [View]) -> Action {
+    if jar_label(advised) != 0 { advised } else { explore(history) }
+}
+
+fn jar_teacher_action(mut player: Expert, history: [View]) -> Action {
+    let advised = expert(mut player, history[history.len() - 1])
+    let actual = jar_teacher_select(advised, history)
+    if advised != actual { player.plan = Vec.new<Action>(); player.done = 0 }
+    player.last = actual
+    actual
+}
+
+priv struct JarRun { result: Result, counts: [u64; 16] }
+fn jar_teacher_play(seed: u64, mode: Mode) -> JarRun {
+    let s = start(seed, mode)
+    let history = [observe(s)].to_vec()
+    let player = newcomer()
+    let counts: [u64; 16] = [0; 16]
+    while observe(s).outcome == Outcome.Playing {
+        let a = jar_teacher_action(mut player, history)
+        let label = jar_label(a)
+        if label != 0 { counts[label - 1] = counts[label - 1] + 1 }
+        s = step(s, a); history.push(observe(s))
+    }
+    let v = observe(s)
+    JarRun { result: Result { won: score(s), deaths: if v.health == 0 { 1 } else { 0 }, timeout: if v.health > 0 && v.outcome == Outcome.Lost { 1 } else { 0 }, turns: v.turns }, counts }
+}
+
+test "jar teacher executes only expert jar throws or routing" {
+    let substitutions: u64 = 0
+    for seed in 1000..1020 {
+        let s = start(seed, Mode.Test)
+        let h = [observe(s)].to_vec()
+        let teacher = newcomer()
+        let reference = newcomer()
+        while observe(s).outcome == Outcome.Playing {
+            let advised = expert(mut reference, observe(s))
+            let actual = jar_teacher_action(mut teacher, h)
+            if jar_label(advised) != 0 { assert actual == advised }
+            else { assert actual == explore(h); substitutions = substitutions + 1 }
+            if advised != actual { reference.plan = Vec.new<Action>(); reference.done = 0 }
+            reference.last = actual
+            s = step(s, actual); h.push(observe(s))
+        }
+    }
+    assert substitutions > 0
+    let h = [observe(start(1000, Mode.Test))]
+    for i in 0..51 {
+        let advised = choices()[i]
+        let label = jar_label(advised)
+        if i >= 19 && i < 35 {
+            assert label == i - 18 && jar_teacher_select(advised, h) == advised
+        } else {
+            assert label == 0 && jar_teacher_select(advised, h) == explore(h)
+        }
+    }
+}
+
+// Called only by the opt-in executable.
+pub fn measure_jar_teacher() {
+    let total = Result { won: 0, deaths: 0, timeout: 0, turns: 0 }
+    let route_total = Result { won: 0, deaths: 0, timeout: 0, turns: 0 }
+    let counts: [u64; 16] = [0; 16]
+    let gains: u64 = 0
+    let losses: u64 = 0
+    for seed in 1000..2000 {
+        let run = jar_teacher_play(seed, Mode.Test)
+        let route = family_route(seed)
+        add(mut total, run.result); add(mut route_total, route)
+        if run.result.won == 1 && route.won == 0 { gains = gains + 1 }
+        if run.result.won == 0 && route.won == 1 { losses = losses + 1 }
+        for i in 0..16 { counts[i] = counts[i] + run.counts[i] }
+    }
+    dbg(total); dbg(route_total); dbg(gains); dbg(losses)
+    for i in 0..16 { dbg(i); dbg(counts[i]) }
+}
