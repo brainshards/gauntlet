@@ -1,0 +1,178 @@
+namespace plain
+
+// Only observed views are kept as room memory. Referee state is never rendered.
+struct Session {
+    seed: u64,
+    state: v0.State,
+    actions: Vec<v0.Action>,
+    memory: Vec<v0.View>,
+    pending: str,
+    quit: bool,
+}
+
+fn remember(mut memory: Vec<v0.View>, view: v0.View) {
+    for i in 0..memory.len() {
+        if memory[i].east == view.east && memory[i].north == view.north {
+            memory[i] = view
+            return
+        }
+    }
+    memory.push(view)
+}
+
+fn frame(view: v0.View, memory: [v0.View]) -> str {
+    let text = "Room east=${view.east} north=${view.north}; exits N=${view.exits.north} E=${view.exits.east} S=${view.exits.south} W=${view.exits.west}; relic here=${view.relic_here}\n"
+    text.push("Health=${view.health} carried=${view.relic_carried} turn=${view.turns} outcome=${view.outcome}\n")
+    text.push("Visited rooms:\n")
+    for room in memory {
+        text.push("  east=${room.east} north=${room.north} exits N=${room.exits.north} E=${room.exits.east} S=${room.exits.south} W=${room.exits.west} relic=${room.relic_here}\n")
+    }
+    text
+}
+
+fn start(seed: u64) -> Session {
+    let state = v0.start(seed)
+    Session { seed, state, actions: Vec.new<v0.Action>(), memory: [v0.observe(state)].to_vec(), pending: "", quit: false }
+}
+
+fn current(s: Session) -> str { frame(v0.observe(s.state), s.memory) }
+
+fn playback(s: Session) -> str {
+    let state = v0.start(s.seed)
+    let memory = [v0.observe(state)].to_vec()
+    let text = "Replay:\n"
+    text.push(frame(v0.observe(state), memory))
+    for action in s.actions {
+        state = v0.step(state, action)
+        let view = v0.observe(state)
+        remember(mut memory, view)
+        text.push(frame(view, memory))
+    }
+    text.push("End replay.\n")
+    text
+}
+
+fn input(mut s: Session, line: str) -> str {
+    let command = line.trim()
+    if command == "q" || command == "quit" { s.quit = true; return "Goodbye.\n" }
+    if command == "r" || command == "replay" { return playback(s) }
+    if v0.observe(s.state).outcome != v0.Outcome.Playing {
+        return "Game over. Enter r to replay or q to quit.\n"
+    }
+    let action: Option<v0.Action> = if command == "n" || command == "north" { .Some(v0.Action.North) }
+        else if command == "e" || command == "east" { .Some(v0.Action.East) }
+        else if command == "s" || command == "south" { .Some(v0.Action.South) }
+        else if command == "w" || command == "west" { .Some(v0.Action.West) }
+        else if command == "t" || command == "take" { .Some(v0.Action.Take) }
+        else if command == "wait" { .Some(v0.Action.Wait) }
+        else { .None }
+    let .Some(action) = action else { return "Invalid command. No turn used.\n" }
+    s.actions.push(action)
+    s.state = v0.step(s.state, action)
+    remember(mut s.memory, v0.observe(s.state))
+    current(s)
+}
+
+fn controls() -> str { "Commands: n/e/s/w, t (take), wait, r (replay), q (quit)\n> " }
+
+// Process complete lines, leaving a partial line for the next read. EOF accepts
+// an unterminated final command but never invents an empty command.
+fn feed(mut s: Session, chunk: str, eof: bool) -> str {
+    s.pending.push(chunk)
+    let lines = s.pending.split("\n")
+    let complete = if eof { lines.len() } else { lines.len() - 1 }
+    let output = ""
+    for i in 0..complete {
+        if s.quit { break }
+        if eof && i == complete - 1 && lines[i].is_empty() { break }
+        output.push(input(mut s, lines[i]))
+        if !s.quit { output.push(controls()) }
+    }
+    s.pending = if eof { "" } else { lines[lines.len() - 1].clone() }
+    output
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.write_out("Usage: blood run plain -- SEED\n")?
+            return
+        }
+        let seed = std.num.parse_u64(args[0])?
+        let session = start(seed)
+        std.sys.Stdio.write_out(current(session))?
+        std.sys.Stdio.write_out(controls())?
+        while !session.quit {
+            let bytes = std.bytes.Bytes.new()
+            let count = std.sys.Stdio.read_in(mut bytes)?
+            // Controls are ASCII. Treat all other bytes as invalid command text,
+            // even when a UTF-8 character is split across reads.
+            let chunk = ""
+            let raw = bytes.view_of()
+            for i in 0..raw.len() {
+                if raw[i] < 128 { chunk.push(std.text.from_utf8_slice(raw[i..i + 1])?) }
+                else { chunk.push("?") }
+            }
+            std.sys.Stdio.write_out(feed(mut session, chunk, count == 0))?
+            if count == 0 { break }
+        }
+    }
+}
+
+test "plain live input and replay expose only visited observations" {
+    let s = start(0)
+    let initial = current(s)
+    assert initial == "Room east=0 north=0; exits N=false E=false S=true W=false; relic here=false\nHealth=10 carried=false turn=0 outcome=Outcome.Playing\nVisited rooms:\n  east=0 north=0 exits N=false E=false S=true W=false relic=false\n"
+    assert s.memory.len() == 1
+    assert feed(mut s, "invalid\n", false) == "Invalid command. No turn used.\n${controls()}"
+    assert v0.observe(s.state).turns == 0
+    let live = initial.clone()
+    let response = feed(mut s, "s\nwait\n", false)
+    let first = "Room east=0 north=-1; exits N=true E=false S=true W=true; relic here=false\nHealth=10 carried=false turn=1 outcome=Outcome.Playing\nVisited rooms:\n  east=0 north=0 exits N=false E=false S=true W=false relic=false\n  east=0 north=-1 exits N=true E=false S=true W=true relic=false\n"
+    let second = "Room east=0 north=-1; exits N=true E=false S=true W=true; relic here=false\nHealth=10 carried=false turn=2 outcome=Outcome.Playing\nVisited rooms:\n  east=0 north=0 exits N=false E=false S=true W=false relic=false\n  east=0 north=-1 exits N=true E=false S=true W=true relic=false\n"
+    assert response == "${first}${controls()}${second}${controls()}"
+    live.push(first)
+    live.push(second)
+    let replay = feed(mut s, "r\n", false)
+    assert replay == "Replay:\n${live}End replay.\n${controls()}"
+    assert s.actions.len() == 2
+    assert s.memory.len() <= 2
+}
+
+test "plain scripted win timeout and eof" {
+    let s = start(0)
+    let live = current(s)
+    // The explorer chooses actions from views, exactly as a person could.
+    let history = [v0.observe(s.state)].to_vec()
+    while v0.observe(s.state).outcome == v0.Outcome.Playing {
+        let action = v0.explore(history)
+        let command = if action == v0.Action.North { "n" } else if action == v0.Action.East { "e" }
+            else if action == v0.Action.South { "s" } else if action == v0.Action.West { "w" }
+            else if action == v0.Action.Take { "t" } else { "wait" }
+        let result = feed(mut s, "$command\n", false)
+        let visible = current(s)
+        assert result == "${visible}${controls()}"
+        live.push(visible)
+        history.push(v0.observe(s.state))
+    }
+    assert v0.observe(s.state).outcome == v0.Outcome.Won
+    assert feed(mut s, "replay\n", false) == "Replay:\n${live}End replay.\n${controls()}"
+    let timeout = start(0)
+    let timeout_live = current(timeout)
+    for _ in 0..300 {
+        feed(mut timeout, "wait\n", false)
+        timeout_live.push(current(timeout))
+    }
+    assert v0.observe(timeout.state).outcome == v0.Outcome.Lost
+    assert v0.observe(timeout.state).turns == 300
+    assert feed(mut timeout, "r\n", false) == "Replay:\n${timeout_live}End replay.\n${controls()}"
+    assert feed(mut timeout, "n\n", false).contains("Game over")
+    let eof = start(0)
+    assert feed(mut eof, "wai", false) == ""
+    assert v0.observe(eof.state).turns == 0
+    let response = feed(mut eof, "t", true)
+    assert response.contains("turn=1")
+    assert feed(mut eof, "", true) == ""
+    assert v0.observe(eof.state).turns == 1
+}

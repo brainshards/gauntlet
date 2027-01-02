@@ -66,7 +66,7 @@ The [multi-room tracing measurement](journey-tracing-measurement.md) reports war
 
 ## V0 first slice: fetch the relic
 
-The `v0` package starts step 1 of the order of work. It is separate from the disposable experiments above and replaces none of their results. It has the ten-room grid, the relic and the way home; it has no monsters, items, other world rules, words, brute-force or expert script, or plain view yet.
+The `v0` package starts step 1 of the order of work. It is separate from the disposable experiments above and replaces none of their results. It has the ten-room grid, the relic and the way home; it has no monsters, items, other world rules, words, brute-force or expert script yet.
 
 **The dungeon.** The starting number alone decides it. Ten rooms grow one at a time inside a five-by-five grid, each joined to a room already there, so every room can be reached. Each remaining wall between neighbouring rooms then opens with a one-in-four chance, which gives some dungeons loops. Every exit works both ways. The entrance and the relic are in two different rooms, chosen at random.
 
@@ -94,6 +94,25 @@ The tests check these figures for seeds **0–999**, inclusive:
 Two layouts count as the same when their rooms, exits and relic match as seen from the entrance, wherever they sit in the grid. Replaying each game's starting number and actions gives the same state, view and score after every turn.
 
 This shows that a player can find its way home from views alone. It is not a testbed pass mark: with no hazards, nothing here separates careful play from brute force.
+
+### Plain terminal play and replay
+
+From the workspace root, with Blood 0.0.30, run `blood run plain -- 0` (replace 0 with any unsigned 64-bit starting number). Enter one command per line: `n`, `e`, `s`, `w` (or the full direction), `t` or `take`, and `wait`. Moves into walls and taking nothing still cost a turn. Invalid commands cost nothing. `r` or `replay` displays the initial observation and every post-action observation again, using the same starting number and recorded actions; it does not advance the game. `q` or `quit` ends the session, and EOF ends it after processing any final unterminated command. Replay remains available after a win or timeout. The run and replay exist only in memory; there is no save file.
+
+For example, the beginning of seed 0 is:
+
+```text
+Room east=0 north=0; exits N=false E=false S=true W=false; relic here=false
+Health=10 carried=false turn=0 outcome=Outcome.Playing
+Visited rooms:
+  east=0 north=0 exits N=false E=false S=true W=false relic=false
+Commands: n/e/s/w, t (take), wait, r (replay), q (quit)
+> wait
+Room east=0 north=0; exits N=false E=false S=true W=false; relic here=false
+Health=10 carried=false turn=1 outcome=Outcome.Playing
+```
+
+The room list remembers only observations from visited rooms, updated on a return; it does not reveal the seed, unvisited rooms or the relic's location before seeing it. The view covers only this implemented slice, not the later hazards, items or actions. It does not implement training or V1.
 
 ## What we want to find out
 
