@@ -48,12 +48,16 @@ fn rescue_game(seed: u64, mode: Mode) -> RescueGame {
 }
 
 fn rescue_train(data: [VisitedExample]) -> HybridNet {
+    rescue_train_weighted(data, 10.0)
+}
+
+fn rescue_train_weighted(data: [VisitedExample], rescue_weight: f64) -> HybridNet {
     let initial = visited_initial()
     let net = HybridNet { w: [0.0; 5088] }
     for i in 0..5088 { net.w[i] = initial.w[i] }
     for _ in 0..3 { for e in data {
         let scores = hybrid_scores(net, e.x)
-        let weight = if e.action == 0 { 1.0 } else { 10.0 }
+        let weight = if e.action == 0 { 1.0 } else { rescue_weight }
         for a in 0..48 {
             let delta = scores[a] - bit(a == e.action)
             for i in 0..106 { net.w[a * 106 + i] = net.w[a * 106 + i] - 0.001 * weight * delta * e.x[i] }
@@ -136,6 +140,55 @@ test "rescue fit counts accept any rescue and exclude rescue turns" {
     assert counts[48] == 1 && counts[49] == 1 && counts[2] == 1
 }
 
+// Rescue turns have a nonzero target; a turn is counted only once.
+fn rescue_input_counts(data: [VisitedExample]) -> [u64; 2] {
+    let counts: [u64; 2] = [0; 2]
+    for i in 0..data.len() {
+        if data[i].action != 0 {
+            let collision = false
+            let seen = false
+            for j in 0..data.len() {
+                if data[i].x == data[j].x {
+                    if data[j].action == 0 { collision = true }
+                    if j < i && data[j].action != 0 { seen = true }
+                }
+            }
+            if collision { counts[0] = counts[0] + 1 }
+            if !seen { counts[1] = counts[1] + 1 }
+        }
+    }
+    counts
+}
+
+fn rescue_balanced_weight(data: [VisitedExample]) -> f64 {
+    let rescue: u64 = 0
+    let ordinary: u64 = 0
+    for e in data {
+        if e.action == 0 { ordinary = ordinary + 1 } else { rescue = rescue + 1 }
+    }
+    assert rescue > 0 && ordinary > 0
+    ordinary.to_f64() / rescue.to_f64()
+}
+
+test "rescue input collisions and balanced training" {
+    let x: [f64; 106] = [0.0; 106]
+    x[0] = 1.0
+    let y = x; y[1] = 1.0
+    let z = x; z[2] = 1.0
+    let data = [VisitedExample { x, action: 1 }, VisitedExample { x, action: 2 },
+        VisitedExample { x: y, action: 1 }, VisitedExample { x, action: 0 },
+        VisitedExample { x: z, action: 0 }, VisitedExample { x: z, action: 0 },
+        VisitedExample { x: z, action: 0 }, VisitedExample { x: z, action: 0 },
+        VisitedExample { x: z, action: 0 }]
+    let counts = rescue_input_counts(data)
+    assert counts[0] == 2 && counts[1] == 2
+    assert rescue_balanced_weight(data) == 2.0
+    let one = rescue_train_weighted([VisitedExample { x, action: 1 }], 1.0)
+    let two = rescue_train_weighted([VisitedExample { x, action: 1 }], 2.0)
+    assert two.w[106] > one.w[106]
+    assert two.w[106] - one.w[106] > 0.002
+}
+
 // Explicit diagnostic entry, not part of the default test suite.
 pub fn main() {
     let data = Vec.new<VisitedExample>()
@@ -157,7 +210,10 @@ pub fn main() {
         for e in game.examples { data.push(e) }
     }
     dbg(losses); dbg(rescued); for i in 0..48 { dbg(by_action[i]) }
-    let net = rescue_train(data)
+    let inputs = rescue_input_counts(data)
+    let weight = rescue_balanced_weight(data)
+    dbg(inputs[0]); dbg(inputs[1]); dbg(data.len()); dbg(weight)
+    let net = rescue_train_weighted(data, weight)
     let fit = rescue_fit_counts(net, data, all_rescues)
     dbg(fit[48]); dbg(fit[49]); for i in 1..48 { dbg(fit[i]) }
     let learner = Result { won: 0, deaths: 0, timeout: 0, turns: 0 }
