@@ -1,0 +1,114 @@
+namespace v0
+
+// Separate diagnostic: the expert-trained visited learner remains unchanged.
+fn ignore_example(h: [View], actions: [Action]) -> VisitedExample {
+    let label = ladder_label(explore(h))
+    assert label < 51
+    VisitedExample { x: visited_inputs(h, actions), action: label }
+}
+
+fn ignore_train() -> VisitedNet {
+    let data = Vec.new<VisitedExample>()
+    for seed in 0..LADDER_DEMOS {
+        let s = start(seed, Mode.Training)
+        let h = [observe(s)].to_vec()
+        let actions = Vec.new<Action>()
+        while observe(s).outcome == Outcome.Playing {
+            let e = ignore_example(h, actions)
+            data.push(e)
+            let a = choices()[e.action]
+            actions.push(a); s = step(s, a); h.push(observe(s))
+        }
+    }
+    let n = visited_initial()
+    for _ in 0..3 { for e in data {
+        let s = visited_scores(n, e.x)
+        for a in 0..51 {
+            let delta = s[a] - bit(a == e.action)
+            for i in 0..VISITED_WIDTH { n.w[a * VISITED_WIDTH + i] = n.w[a * VISITED_WIDTH + i] - 0.01 * delta * e.x[i] }
+        }
+    } }
+    n
+}
+
+// Count every decision on the specified trajectory, including repeated views.
+fn ignore_agreement(seed: u64, n: VisitedNet, follow_ignore: bool) -> (u64, u64) {
+    let s = start(seed, Mode.Training)
+    let h = [observe(s)].to_vec()
+    let actions = Vec.new<Action>()
+    let same: u64 = 0; let total: u64 = 0
+    while observe(s).outcome == Outcome.Playing {
+        let teacher = explore(h)
+        let learner = visited_select(n, h, actions)
+        if teacher == learner { same = same + 1 }
+        total = total + 1
+        let a = if follow_ignore { teacher } else { learner }
+        actions.push(a); s = step(s, a); h.push(observe(s))
+    }
+    (same, total)
+}
+
+test "ignore teacher labels and visible histories" {
+    // A worked trace: explore north, take the relic, then return south.
+    let a = observe(start(0, Mode.Training))
+    a.relic_here = false; a.salt_here = false; a.relic_carried = false
+    a.exits = Exits { north: true, east: false, south: false, west: false }
+    let b = a; b.north = b.north + 1; b.relic_here = true
+    b.exits = Exits { north: false, east: false, south: true, west: false }
+    let c = b; c.relic_here = false; c.relic_carried = true
+    assert choices()[ignore_example([a], []).action] == Action.North
+    assert choices()[ignore_example([a, b], [Action.North]).action] == Action.Take
+    assert choices()[ignore_example([a, b, c], [Action.North, Action.Take]).action] == Action.South
+    // Check every collected label against the independently played script trace.
+    let h = [observe(start(0, Mode.Training))].to_vec()
+    let actions = Vec.new<Action>()
+    for frame in play(0, Mode.Training, Script.Ignore) {
+        assert choices()[ignore_example(h, actions).action] == frame.action
+        actions.push(frame.action); h.push(frame.view)
+    }
+    let matched = false
+    for seed in 0..64 {
+        let s = start(seed, Mode.Training); let t = start(seed, Mode.Test)
+        if observe(s) == observe(t) {
+            assert s != t
+            let left = ignore_example([observe(s), observe(s)], [Action.Wait])
+            let right = ignore_example([observe(t), observe(t)], [Action.Wait])
+            assert left.action == right.action && left.x == right.x
+            matched = true
+        }
+    }
+    assert matched
+}
+
+test "ignore teacher paired development diagnostic" {
+    let n = ignore_train(); let again = ignore_train()
+    assert n.w == again.w
+    let first = visited_play(1000, n); let replay = visited_play(1000, again)
+    assert first.result == replay.result && first.unchanged == replay.unchanged && first.return_two == replay.return_two
+    let control = visited_train()
+    let totals: [Result; 3] = [Result { won: 0, deaths: 0, timeout: 0, turns: 0 }; 3]
+    // Learner-only and other-only wins, against expert-trained and ignore respectively.
+    let paired: [u64; 4] = [0; 4]
+    for seed in 1000..2000 {
+        let a = visited_play(seed, n).result
+        let c = visited_play(seed, control).result
+        let ig = from_frames(play(seed, Mode.Test, Script.Ignore))
+        add(mut totals[0], a); add(mut totals[1], c); add(mut totals[2], ig)
+        if a.won == 1 && c.won == 0 { paired[0] = paired[0] + 1 }
+        if a.won == 0 && c.won == 1 { paired[1] = paired[1] + 1 }
+        if a.won == 1 && ig.won == 0 { paired[2] = paired[2] + 1 }
+        if a.won == 0 && ig.won == 1 { paired[3] = paired[3] + 1 }
+    }
+    assert totals[1].won == 410 && totals[1].deaths == 312 && totals[1].timeout == 278
+    assert totals[2].won == 599 && totals[2].deaths == 401 && totals[2].timeout == 0
+    let agreement: [u64; 4] = [0; 4]
+    for seed in 600..616 {
+        let teacher = ignore_agreement(seed, n, true)
+        let learner = ignore_agreement(seed, n, false)
+        agreement[0] = agreement[0] + teacher.0; agreement[1] = agreement[1] + teacher.1
+        agreement[2] = agreement[2] + learner.0; agreement[3] = agreement[3] + learner.1
+    }
+    for i in 0..3 { dbg(totals[i]) }
+    for i in 0..4 { dbg(paired[i]) }
+    for i in 0..4 { dbg(agreement[i]) }
+}
