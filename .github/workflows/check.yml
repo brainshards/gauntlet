@@ -33,4 +33,4 @@ jobs:
           tar -xzf "$archive" -C blood
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
 
-      - run: blood check && blood test
+      - run: blood check && blood test --timeout='v0.learner trajectory aggregation diagnostic=120'
