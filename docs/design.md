@@ -381,6 +381,8 @@ All of these seeds have now been seen, so a later check must use others.
 
 **A warning for V0.** Brute is a low floor. On the development seeds the ignore script, which uses no rule, beats it by 21.5 and 22.8 points, so a network could pass the first V0 mark above just by walking on past monsters. Its score should be read against ignore's as well.
 
+A subsequent [V0 imitation baseline](v0-imitation.md) trains a tiny observation-only policy on expert demonstrations from training dungeons and compares it with untrained, ignore, brute and expert on two fresh paired sets. This particular learner falls below both ignore and brute; it does not establish a V0 pass, and the separate held-back combination test remains undone. The experiment changes neither the dungeon nor the pass marks.
+
 ## Order of work
 
 1. The game, both scripts and the plain view. Check the testbed pass marks. ([Checked: all pass](#step-1-check).)
