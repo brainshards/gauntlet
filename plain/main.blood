@@ -24,12 +24,12 @@ fn remember(mut memory: Vec<v0.View>, view: v0.View) {
 fn sides(e: v0.Exits) -> str { "N=${e.north} E=${e.east} S=${e.south} W=${e.west}" }
 
 fn frame(view: v0.View, memory: [v0.View]) -> str {
-    let text = "Room east=${view.east} north=${view.north}; exits ${sides(view.exits)}; salted ${sides(view.salted)}\n"
-    text.push("Here: relic=${view.relic_here} salt=${view.salt_here} ghosts asleep=${view.ghosts_asleep} awake=${view.ghosts_awake}\n")
-    text.push("Health=${view.health} carried=${view.relic_carried} salt carried=${view.salt_carried} turn=${view.turns} outcome=${view.outcome}\n")
+    let text = "Room east=${view.east} north=${view.north}; exits ${sides(view.exits)}; salted ${sides(view.salted)}; doors ${sides(view.doors)}\n"
+    text.push("Here: relic=${view.relic_here} salt=${view.salt_here} metal=${view.metal_here} ghosts asleep=${view.ghosts_asleep} awake=${view.ghosts_awake}\n")
+    text.push("Health=${view.health} carried=${view.relic_carried} salt carried=${view.salt_carried} metal carried=${view.metal_carried} turn=${view.turns} outcome=${view.outcome}\n")
     text.push("Visited rooms, as last seen:\n")
     for room in memory {
-        text.push("  east=${room.east} north=${room.north} exits ${sides(room.exits)} salted ${sides(room.salted)} relic=${room.relic_here} salt=${room.salt_here} ghosts=${room.ghosts_asleep + room.ghosts_awake}\n")
+        text.push("  east=${room.east} north=${room.north} exits ${sides(room.exits)} salted ${sides(room.salted)} doors ${sides(room.doors)} relic=${room.relic_here} salt=${room.salt_here} metal=${room.metal_here} ghosts=${room.ghosts_asleep + room.ghosts_awake}\n")
     }
     text
 }
@@ -74,6 +74,10 @@ fn input(mut s: Session, line: str) -> str {
         else if command == "ue" || command == "use east" { .Some(v0.Action.SaltEast) }
         else if command == "us" || command == "use south" { .Some(v0.Action.SaltSouth) }
         else if command == "uw" || command == "use west" { .Some(v0.Action.SaltWest) }
+        else if command == "tn" || command == "throw north" { .Some(v0.Action.ThrowNorth) }
+        else if command == "te" || command == "throw east" { .Some(v0.Action.ThrowEast) }
+        else if command == "ts" || command == "throw south" { .Some(v0.Action.ThrowSouth) }
+        else if command == "tw" || command == "throw west" { .Some(v0.Action.ThrowWest) }
         else { .None }
     let .Some(action) = action else { return "Invalid command. No turn used.\n" }
     s.actions.push(action)
@@ -82,7 +86,7 @@ fn input(mut s: Session, line: str) -> str {
     current(s)
 }
 
-fn controls() -> str { "Commands: n/e/s/w, t (take), a (attack), un/ue/us/uw (use salt on a doorway), wait, r (replay), q (quit)\n> " }
+fn controls() -> str { "Commands: n/e/s/w, t (take), a (attack), un/ue/us/uw (use salt on a doorway), tn/te/ts/tw (throw metal), wait, r (replay), q (quit)\n> " }
 
 // Process complete lines, leaving a partial line for the next read. EOF accepts
 // an unterminated final command but never invents an empty command.
@@ -132,14 +136,14 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
 test "plain live input and replay expose only visited observations" {
     let s = start(0)
     let initial = current(s)
-    assert initial == "Room east=0 north=0; exits N=false E=false S=true W=false; salted N=false E=false S=false W=false\nHere: relic=false salt=false ghosts asleep=0 awake=0\nHealth=10 carried=false salt carried=0 turn=0 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false relic=false salt=false ghosts=0\n"
+    assert initial == "Room east=0 north=0; exits N=false E=false S=true W=false; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false\nHere: relic=false salt=false metal=false ghosts asleep=0 awake=0\nHealth=10 carried=false salt carried=0 metal carried=false turn=0 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false relic=false salt=false metal=false ghosts=0\n"
     assert s.memory.len() == 1
     assert feed(mut s, "invalid\n", false) == "Invalid command. No turn used.\n${controls()}"
     assert v0.observe(s.state).turns == 0
     let live = initial.clone()
     let response = feed(mut s, "s\nwait\n", false)
-    let first = "Room east=0 north=-1; exits N=true E=false S=true W=true; salted N=false E=false S=false W=false\nHere: relic=false salt=false ghosts asleep=0 awake=0\nHealth=10 carried=false salt carried=0 turn=1 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false relic=false salt=false ghosts=0\n  east=0 north=-1 exits N=true E=false S=true W=true salted N=false E=false S=false W=false relic=false salt=false ghosts=0\n"
-    let second = "Room east=0 north=-1; exits N=true E=false S=true W=true; salted N=false E=false S=false W=false\nHere: relic=false salt=false ghosts asleep=0 awake=0\nHealth=10 carried=false salt carried=0 turn=2 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false relic=false salt=false ghosts=0\n  east=0 north=-1 exits N=true E=false S=true W=true salted N=false E=false S=false W=false relic=false salt=false ghosts=0\n"
+    let first = "Room east=0 north=-1; exits N=true E=false S=true W=true; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false\nHere: relic=false salt=false metal=false ghosts asleep=0 awake=0\nHealth=10 carried=false salt carried=0 metal carried=false turn=1 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false relic=false salt=false metal=false ghosts=0\n  east=0 north=-1 exits N=true E=false S=true W=true salted N=false E=false S=false W=false doors N=false E=false S=false W=false relic=false salt=false metal=false ghosts=0\n"
+    let second = "Room east=0 north=-1; exits N=true E=false S=true W=true; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false\nHere: relic=false salt=false metal=false ghosts asleep=0 awake=0\nHealth=10 carried=false salt carried=0 metal carried=false turn=2 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false relic=false salt=false metal=false ghosts=0\n  east=0 north=-1 exits N=true E=false S=true W=true salted N=false E=false S=false W=false doors N=false E=false S=false W=false relic=false salt=false metal=false ghosts=0\n"
     assert response == "${first}${controls()}${second}${controls()}"
     live.push(first)
     live.push(second)
@@ -149,9 +153,26 @@ test "plain live input and replay expose only visited observations" {
     assert s.memory.len() <= 2
 }
 
+test "plain closed doors and thrown metal are shown and replayed" {
+    let s = start(5)
+    let live = current(s)
+    assert live.contains("doors N=false E=true S=false W=false\nHere")
+    // Metal taken from the west room, thrown at the door, then the door broken.
+    for command in ["w", "t", "e", "te", "e", "t", "throw east"] {
+        let result = feed(mut s, "$command\n", false)
+        live.push(current(s))
+        assert result == "${current(s)}${controls()}"
+        if command == "t" { assert result.contains("metal=false") && result.contains("metal carried=true") }
+        if command == "te" { assert result.contains("Here: relic=false salt=false metal=true") && result.contains("doors N=false E=true S=false W=false\nHere") }
+        if command == "e" && s.actions.len() == 5 { assert result.contains("Room east=0 north=0;") && !result.contains("E=true S=false W=false\nHere") }
+        if command == "throw east" { assert result.contains("metal=false") && result.contains("metal carried=false") }
+    }
+    assert feed(mut s, "r\n", false) == "Replay:\n${live}End replay.\n${controls()}"
+}
+
 test "plain scripted win timeout and eof" {
     // A game the script wins by salting a doorway against two ghosts.
-    let s = start(2)
+    let s = start(196)
     let live = current(s)
     // The script chooses actions from views, exactly as a person could.
     let history = [v0.observe(s.state)].to_vec()
