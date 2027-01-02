@@ -403,6 +403,21 @@ Evaluate only paired test-mode development starts 1000–1999, not 20000–21999
 
 For each model, first report agreement with ignore on all training decisions (including repeats), then wins, deaths and timeouts on paired test-mode development starts 1000–1999, and agreement with ignore on ignore's and the learner's own trajectories in training-mode starts 600–615, with numerators and denominators and a rerun command. Do not evaluate fresh sets or starts 20000–21999. Low training agreement that rises with more passes points toward fitting; a rise with the hidden layer points toward expressiveness, though changing architecture also changes optimization and initialization. High training agreement with few wins points toward states the training games never showed. An inconclusive result does not prove either cause. This is diagnostic only: no pass claim, rule or mark change, or V1 work.
 
+**Learner-trajectory aggregation, protocol fixed before evaluation.** Round 0 is the unchanged ignore-trained 106-input linear control, with its examples from ignore's training-mode games 0–63. For each of three rounds, play the current learner on training-mode starts 0–63, label every decision with ignore's action using the actual visible history, append those examples in seed and decision order to all earlier examples, and retrain from the same initialization with three ordered passes and learning rate 0.01. Round 3, not the best round, is the candidate. Do not mix teacher actions into learner play, mask actions, search routes, add scripted escape, or change existing learners.
+
+For every round including round 0, report example count and agreement on its training examples, wins, deaths and timeouts on paired test-mode development starts 1000–1999, and agreement with ignore on ignore's and the learner's own trajectories on training-mode starts 600–615, with numerators, denominators and a rerun command. Include repeated decisions. Use no fresh sets or starts 20000–21999. Read the result as follows: 571 or more round 3 wins means unseen states were the main limit; rising own-trajectory agreement with few wins points elsewhere; neither rising points to fit or inputs. This is diagnostic only, not a pass claim; it changes no rule or mark and makes no V1 claim.
+
+**Learner-trajectory aggregation result.** The fixed protocol gave the following results. Training examples include the original demonstrations and every decision collected in earlier learner rounds; agreement denominators include repeated decisions.
+
+| Round | Examples | Training agreement | Wins | Deaths | Timeouts | Ignore-trajectory agreement | Own-trajectory agreement |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 799 | 713/799 | 218 | 539 | 243 | 200/233 | 408/2228 |
+| 1 | 8221 | 7788/8221 | 205 | 202 | 593 | 172/233 | 1833/3925 |
+| 2 | 19237 | 15933/19237 | 154 | 542 | 304 | 198/233 | 1378/2795 |
+| 3 | 26129 | 19801/26129 | 163 | 234 | 603 | 166/233 | 1827/4211 |
+
+Round 3's own-trajectory agreement rose from about 18% to 43% relative to round 0, but wins fell from 218 to 163, below 571. Under the predeclared reading, improved agreement with few wins points elsewhere than unseen states as the sole limit. The changing trajectories and denominators, and this single fixed training procedure, limit the conclusion; they do not establish a general cause or a pass. Rerun with `yard slot run -- blood test v0/aggregation.blood --show-output`.
+
 **Ignore-teacher fit diagnostic result.** The fixed protocol produced the following counts; training agreement is on the 799 actual decisions from the 64 demonstration games. Each trajectory denominator includes repeated decisions.
 
 | Model | Training agreement | Wins | Deaths | Timeouts | Ignore-trajectory agreement | Own-trajectory agreement |
