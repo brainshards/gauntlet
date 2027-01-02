@@ -1,0 +1,5 @@
+Package {
+    name: "clue_trust"
+    version: "0.0.0"
+    caps: []
+}
