@@ -21,6 +21,14 @@ Both use starting number 17. The brute script attacks three times, takes and exi
 Frame { action: Action.Exit, state: State { seed: 17, health: 8, ghost: 3, salted: true, relic: true, turns: 3, outcome: Outcome.Won }, view: View { health: 8, ghost_present: true, clue_salt: true, salted: true, relic_carried: true, turns: 3, outcome: Outcome.Won }, score: 1 }
 ```
 
+## Disposable multi-room journey
+
+This separate, headless rules experiment does not change the one-room preflight or the game design below. Four rooms form a connected diamond: entrance 0, arms 1 and 2, and relic room 3. At either end left and right select the two arms, swapped on odd seeds; from either arm left returns to the entrance and right goes to the relic. Seeds modulo four choose which arm initially has a ghost; the relic room always has one. These are small, repeating scenario classes, not a general dungeon generator.
+
+Health starts at 10 and persists throughout. A ghost attacks for two health after each action in its room, even a defeating attack or departure. Three attacks defeat it; unlimited salt blocks it immediately and permanently in that room. The visible clue says salt blocks ghosts, an optional advantage not apparent from ghost presence alone. The player can take the relic only in room 3, and exit only at the entrance: exiting there without the relic loses, while exiting alive with it wins. Death loses; otherwise the 300th action loses unless it already won. Terminal states never change. There is no inventory limit, healing, other monster, or simulated map beyond the diamond; actions with no applicable effect still consume a turn.
+
+A player gets only the current room's observation, including its room number, exits, local ghost and salt, clue, health, relic, turns and outcome; neither seed nor future rooms are exposed. Referee state and replay frames are private diagnostics, not policy input. Recorded actions can be replayed from the seed and compared against every post-action state, observation and score.
+
 ## What we want to find out
 
 1. Can an AI discover how a world works by playing in it, without being told?

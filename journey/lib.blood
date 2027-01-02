@@ -1,0 +1,175 @@
+/// Disposable multi-room rules. State and diagnostic frames belong to the referee;
+/// policies receive only View, never State or a future room.
+namespace journey
+
+@derive(Copy, Eq, Show)
+pub enum Action { Left, Right, Attack, Salt, Take, Exit, Wait }
+@derive(Copy, Eq, Show)
+pub enum Outcome { Playing, Won, Lost }
+
+@derive(Copy, Eq, Show)
+pub struct State {
+    priv seed: u64, priv room: u64, priv health: u64, priv turns: u64,
+    priv relic: bool, priv outcome: Outcome,
+    priv strength1: u64, priv strength2: u64, priv strength3: u64,
+    priv salted1: bool, priv salted2: bool, priv salted3: bool,
+}
+
+@derive(Copy, Eq, Show)
+pub struct View {
+    pub room: u64, pub health: u64, pub turns: u64, pub relic_carried: bool,
+    pub relic_here: bool, pub ghost_present: bool, pub salted: bool,
+    pub left: bool, pub right: bool, pub clue_salt: bool, pub outcome: Outcome,
+}
+
+@derive(Copy, Eq, Show)
+pub struct Frame { pub action: Action, pub state: State, pub view: View, pub score: u64 }
+
+pub fn start(seed: u64) -> State {
+    State { seed, room: 0, health: 10, turns: 0, relic: false, outcome: Outcome.Playing,
+        strength1: 3, strength2: 3, strength3: 3,
+        salted1: false, salted2: false, salted3: false }
+}
+
+// The diamond is connected in either orientation. Odd seeds swap the two arms.
+fn left_room(s: State) -> u64 {
+    if s.room == 0 || s.room == 3 { if s.seed % 2 == 0 { 1 } else { 2 } }
+    else { 0 }
+}
+fn right_room(s: State) -> u64 {
+    if s.room == 0 || s.room == 3 { if s.seed % 2 == 0 { 2 } else { 1 } }
+    else { 3 }
+}
+fn ghost(s: State) -> bool {
+    if s.room == 1 { s.seed % 4 < 2 && s.strength1 > 0 }
+    else if s.room == 2 { s.seed % 4 >= 2 && s.strength2 > 0 }
+    else if s.room == 3 { s.strength3 > 0 }
+    else { false }
+}
+fn salted(s: State) -> bool {
+    if s.room == 1 { s.salted1 } else if s.room == 2 { s.salted2 }
+    else if s.room == 3 { s.salted3 } else { false }
+}
+
+pub fn observe(s: State) -> View {
+    View { room: s.room, health: s.health, turns: s.turns, relic_carried: s.relic,
+        relic_here: s.room == 3 && !s.relic, ghost_present: ghost(s), salted: salted(s),
+        left: true, right: true, clue_salt: true, outcome: s.outcome }
+}
+pub fn score(s: State) -> u64 { if s.outcome == Outcome.Won { 1 } else { 0 } }
+
+/// A ghost in the room at the start strikes after the action, including on a
+/// killing attack or departure. Salt blocks immediately and remains in that room.
+pub fn step(s: State, action: Action) -> State {
+    if s.outcome != Outcome.Playing { return s }
+    let next = s
+    next.turns = next.turns + 1
+    let strike = ghost(s) && !salted(s) && action != Action.Salt
+    match action {
+        Action.Left => { next.room = left_room(s) },
+        Action.Right => { next.room = right_room(s) },
+        Action.Attack => {
+            if ghost(s) {
+                if s.room == 1 { next.strength1 = next.strength1 - 1 }
+                else if s.room == 2 { next.strength2 = next.strength2 - 1 }
+                else if s.room == 3 { next.strength3 = next.strength3 - 1 }
+            }
+        },
+        Action.Salt => {
+            if s.room == 1 { next.salted1 = true }
+            else if s.room == 2 { next.salted2 = true }
+            else if s.room == 3 { next.salted3 = true }
+        },
+        Action.Take => { if s.room == 3 { next.relic = true } },
+        Action.Exit => {},
+        Action.Wait => {},
+    }
+    if strike {
+        if next.health <= 2 { next.health = 0 } else { next.health = next.health - 2 }
+    }
+    if next.health == 0 { next.outcome = Outcome.Lost }
+    else if action == Action.Exit && s.room == 0 {
+        next.outcome = if next.relic { Outcome.Won } else { Outcome.Lost }
+    } else if next.turns >= 300 { next.outcome = Outcome.Lost }
+    next
+}
+
+/// Capture post-action frames; these are private diagnostics, not observations.
+pub fn run(seed: u64, actions: [Action]) -> Vec<Frame> {
+    let frames = Vec.new<Frame>()
+    let state = start(seed)
+    for action in actions {
+        state = step(state, action)
+        frames.push(Frame { action, state, view: observe(state), score: score(state) })
+    }
+    frames
+}
+
+test "journey layouts repeat and views hide future rooms" {
+    let a = start(0)
+    let b = start(2)
+    assert a != b
+    assert observe(a) == observe(b)
+    assert observe(a).clue_salt
+    let a = step(a, Action.Left)
+    let b = step(b, Action.Left)
+    assert observe(a).room == 1
+    assert observe(a).ghost_present
+    assert !observe(b).ghost_present
+    assert observe(step(start(1), Action.Left)).room == 2
+    assert step(start(0), Action.Left) == a
+    assert observe(step(a, Action.Right)).room == 3
+    assert observe(step(step(a, Action.Right), Action.Left)).room == 1
+}
+
+test "journey health death timeout and terminal rules" {
+    let s = step(start(0), Action.Left)
+    let s = step(s, Action.Attack)
+    assert observe(s).health == 8
+    let s = step(step(s, Action.Attack), Action.Attack)
+    assert observe(s).health == 4 && !observe(s).ghost_present
+    let s = step(s, Action.Right)
+    assert observe(s).room == 3 && observe(s).health == 4
+    let s = step(s, Action.Salt)
+    let s = step(s, Action.Take)
+    let s = step(step(s, Action.Left), Action.Left)
+    assert observe(s).room == 0 && observe(s).health == 4
+    let won = step(s, Action.Exit)
+    assert observe(won).outcome == Outcome.Won && score(won) == 1
+    assert step(won, Action.Wait) == won
+    assert observe(step(start(0), Action.Exit)).outcome == Outcome.Lost
+    assert !observe(step(start(0), Action.Take)).relic_carried
+    let outside_exit = step(step(start(2), Action.Left), Action.Exit)
+    assert observe(outside_exit).outcome == Outcome.Playing
+    let departure = step(step(start(0), Action.Left), Action.Right)
+    assert observe(departure).health == 8 && observe(departure).room == 3
+    let s = step(start(0), Action.Left)
+    for _ in 0..5 { s = step(s, Action.Wait) }
+    assert observe(s).health == 0 && observe(s).outcome == Outcome.Lost
+    assert step(s, Action.Salt) == s
+    let s = start(0)
+    for _ in 0..299 { s = step(s, Action.Wait) }
+    assert observe(s).outcome == Outcome.Playing && observe(s).turns == 299
+    let s = step(s, Action.Wait)
+    assert observe(s).outcome == Outcome.Lost && observe(s).turns == 300
+    assert step(s, Action.Wait) == s
+}
+
+test "journey recorded actions replay all frames across rooms" {
+    let actions = [Action.Left, Action.Salt, Action.Right, Action.Salt, Action.Take,
+        Action.Left, Action.Left, Action.Exit]
+    let frames = run(0, actions)
+    assert frames[0].view.room == 1 && frames[0].view.ghost_present
+    assert frames[2].view.room == 3 && frames[2].view.ghost_present
+    assert frames[4].view.relic_carried
+    assert frames[5].view.salted && frames[5].view.ghost_present
+    assert frames[7].view.outcome == Outcome.Won && frames[7].view.health == 10
+    assert frames[7].score == 1
+    let state = start(0)
+    for frame in frames {
+        state = step(state, frame.action)
+        assert state == frame.state
+        assert observe(state) == frame.view
+        assert score(state) == frame.score
+    }
+}
