@@ -1,0 +1,90 @@
+namespace v0
+
+// Diagnostic family 0 leaves the expert intact; 1–5 remove one family;
+// 6 retains only expert movement and Take. The fallback can itself use a family.
+fn family_removed(a: Action, family: u64) -> bool {
+    let movement = a == Action.North || a == Action.East || a == Action.South || a == Action.West
+    let salt = a == Action.SaltNorth || a == Action.SaltEast || a == Action.SaltSouth || a == Action.SaltWest
+    let throwing = match a {
+        Action.ThrowNorth => true, Action.ThrowEast => true, Action.ThrowSouth => true, Action.ThrowWest => true,
+        Action.ThrowJar { jar: _, side: _ } => true, Action.ThrowThing { thing: _, side: _ } => true,
+        _ => false,
+    }
+    let using = match a { Action.UseJar { jar: _ } => true, Action.UseThing { thing: _ } => true, _ => false }
+    if family == 1 { a == Action.Attack }
+    else if family == 2 { salt }
+    else if family == 3 { throwing }
+    else if family == 4 { using }
+    else if family == 5 { a == Action.Wait }
+    else if family == 6 { !movement && a != Action.Take }
+    else { false }
+}
+
+fn family_play(seed: u64, family: u64) -> Result {
+    let s = start(seed, Mode.Test)
+    let history = [observe(s)].to_vec()
+    let player = newcomer()
+    while observe(s).outcome == Outcome.Playing {
+        let advised = expert(mut player, observe(s))
+        let actual = if family_removed(advised, family) { explore(history) } else { advised }
+        // The next expert update must simulate reality, never the discarded advice.
+        if advised != actual { player.plan = Vec.new<Action>(); player.done = 0 }
+        player.last = actual
+        s = step(s, actual)
+        history.push(observe(s))
+    }
+    let v = observe(s)
+    Result { won: score(s), deaths: if v.health == 0 { 1 } else { 0 }, timeout: if v.health > 0 && v.outcome == Outcome.Lost { 1 } else { 0 }, turns: v.turns }
+}
+
+fn family_route(seed: u64) -> Result {
+    let s = start(seed, Mode.Test)
+    let history = [observe(s)].to_vec()
+    while observe(s).outcome == Outcome.Playing { let a = explore(history); s = step(s, a); history.push(observe(s)) }
+    let v = observe(s)
+    Result { won: score(s), deaths: if v.health == 0 { 1 } else { 0 }, timeout: if v.health > 0 && v.outcome == Outcome.Lost { 1 } else { 0 }, turns: v.turns }
+}
+
+test "expert action families preserve full expert and classify removals" {
+    for a in [Action.Attack, Action.SaltWest, Action.ThrowNorth, Action.ThrowJar { jar: Jar.Fire, side: Side.East }, Action.ThrowThing { thing: Thing.Meat, side: Side.West }, Action.UseJar { jar: Jar.Water }, Action.UseThing { thing: Thing.Potion }, Action.Wait] {
+        assert family_removed(a, 6)
+        assert !family_removed(a, 0)
+    }
+    assert !family_removed(Action.Take, 6) && !family_removed(Action.North, 6)
+    assert family_removed(Action.Attack, 1) && !family_removed(Action.Attack, 2)
+    assert family_removed(Action.SaltWest, 2) && family_removed(Action.ThrowNorth, 3)
+    assert family_removed(Action.ThrowJar { jar: Jar.Fire, side: Side.East }, 3)
+    assert family_removed(Action.ThrowThing { thing: Thing.Lamp, side: Side.North }, 3)
+    assert family_removed(Action.UseJar { jar: Jar.Water }, 4)
+    assert family_removed(Action.UseThing { thing: Thing.Meat }, 4) && family_removed(Action.Wait, 5)
+    for seed in 1000..1010 {
+        let s = start(seed, Mode.Test)
+        let player = newcomer()
+        while observe(s).outcome == Outcome.Playing { s = step(s, expert(mut player, observe(s))) }
+        let r = family_play(seed, 0)
+        let v = observe(s)
+        assert r.won == score(s) && r.turns == v.turns
+        assert r.deaths == if v.health == 0 { 1 } else { 0 }
+        assert r.timeout == if v.health > 0 && v.outcome == Outcome.Lost { 1 } else { 0 }
+    }
+}
+
+// Explicitly invoked by the separate executable, never by the ordinary tests.
+pub fn measure_expert_families() {
+    let totals: [Result; 8] = [Result { won: 0, deaths: 0, timeout: 0, turns: 0 }; 8]
+    let gains: [u64; 16] = [0; 16]
+    let losses: [u64; 16] = [0; 16]
+    for seed in 1000..2000 {
+        let route = family_route(seed)
+        let results: [Result; 8] = [route, family_play(seed, 0), family_play(seed, 1), family_play(seed, 2), family_play(seed, 3), family_play(seed, 4), family_play(seed, 5), family_play(seed, 6)]
+        for i in 0..8 {
+            add(mut totals[i], results[i])
+            for j in 0..2 {
+                let base = results[j]
+                if results[i].won == 1 && base.won == 0 { gains[i * 2 + j] = gains[i * 2 + j] + 1 }
+                if results[i].won == 0 && base.won == 1 { losses[i * 2 + j] = losses[i * 2 + j] + 1 }
+            }
+        }
+    }
+    for i in 0..8 { dbg(i); dbg(totals[i]); dbg(gains[i * 2]); dbg(losses[i * 2]); dbg(gains[i * 2 + 1]); dbg(losses[i * 2 + 1]) }
+}

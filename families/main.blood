@@ -1,0 +1,4 @@
+namespace families
+
+// The complete paired diagnostic is intentionally an opt-in executable.
+pub fn main() { v0.measure_expert_families() }
