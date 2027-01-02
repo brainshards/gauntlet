@@ -104,13 +104,47 @@ test "rescue evaluation repeats" {
     }
 }
 
+// Count rescue turns once even when several outputs rescue the same turn.
+fn rescue_fit_counts(net: HybridNet, data: [VisitedExample], rescues: [Rescue]) -> [u64; 50] {
+    let counts: [u64; 50] = [0; 50]
+    let r: u64 = 0
+    for turn in 0..data.len() {
+        let scores = hybrid_scores(net, data[turn].x)
+        let best: u64 = 0
+        for a in 1..48 { if scores[a] > scores[best] { best = a } }
+        if r < rescues.len() && rescues[r].turn == turn {
+            counts[48] = counts[48] + 1
+            let hit = false
+            while r < rescues.len() && rescues[r].turn == turn {
+                if rescues[r].label == best { hit = true }
+                r = r + 1
+            }
+            if hit { counts[49] = counts[49] + 1 }
+        } else if best != 0 { counts[best] = counts[best] + 1 }
+    }
+    counts
+}
+
+test "rescue fit counts accept any rescue and exclude rescue turns" {
+    let net = HybridNet { w: [0.0; 5088] }
+    net.w[2 * 106] = 1.0
+    let x: [f64; 106] = [0.0; 106]
+    x[0] = 1.0
+    let data = [VisitedExample { x, action: 1 }, VisitedExample { x, action: 0 }]
+    let rescues = [Rescue { turn: 0, label: 1 }, Rescue { turn: 0, label: 2 }]
+    let counts = rescue_fit_counts(net, data, rescues)
+    assert counts[48] == 1 && counts[49] == 1 && counts[2] == 1
+}
+
 // Explicit diagnostic entry, not part of the default test suite.
 pub fn main() {
     let data = Vec.new<VisitedExample>()
+    let all_rescues = Vec.new<Rescue>()
     let losses: u64 = 0
     let rescued: u64 = 0
     let by_action: [u64; 48] = [0; 48]
-    for seed in 0..256 {
+    for index in 0..3096 {
+        let seed = if index < 1000 { index } else { index + 1000 }
         let game = rescue_game(seed, Mode.Training)
         if game.lost { losses = losses + 1 }
         if game.rescues.len() > 0 { rescued = rescued + 1 }
@@ -118,11 +152,14 @@ pub fn main() {
             assert rescue_replay(seed, Mode.Training, rescue) == 1
             dbg(seed); dbg(rescue.turn); dbg(rescue.label)
             by_action[rescue.label] = by_action[rescue.label] + 1
+            all_rescues.push(Rescue { turn: data.len() + rescue.turn, label: rescue.label })
         }
         for e in game.examples { data.push(e) }
     }
     dbg(losses); dbg(rescued); for i in 0..48 { dbg(by_action[i]) }
     let net = rescue_train(data)
+    let fit = rescue_fit_counts(net, data, all_rescues)
+    dbg(fit[48]); dbg(fit[49]); for i in 1..48 { dbg(fit[i]) }
     let learner = Result { won: 0, deaths: 0, timeout: 0, turns: 0 }
     let forced = Result { won: 0, deaths: 0, timeout: 0, turns: 0 }
     let gains: u64 = 0; let losses: u64 = 0; let ceiling: u64 = 0
