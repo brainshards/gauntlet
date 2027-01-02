@@ -762,12 +762,294 @@ pub fn salt_aware(history: [View]) -> Action {
     if home == 4 { return Action.Attack }
     if has_exit(here.salted, home) { return toward(home) }
     if here.salt_carried == 0 { return Action.Attack }
-    if home == 0 { Action.SaltNorth } else if home == 1 { Action.SaltEast }
-    else if home == 2 { Action.SaltSouth } else { Action.SaltWest }
+    lay(home)
+}
+
+// What the expert remembers of one visited room: its latest view, when that was, and the
+// monsters it believes are there now.
+@derive(Copy, Eq, Show)
+priv struct Memory { view: View, at: u64, ghosts: u64, beast: bool, guard: bool, awake: bool }
+
+// The rooms visited so far in the order they were first entered, the entrance first.
+@derive(Copy)
+priv struct Mind { rooms: [Memory; 10], count: u64, here: u64, safe: u64, primed: Option<Aim> }
+
+fn recall(m: Mind, east: i64, north: i64) -> u64 {
+    for i in 0..m.count { if m.rooms[i].view.east == east && m.rooms[i].view.north == north { return i } }
+    10
+}
+
+// The remembered room through a doorway, or 10 if it has not been visited.
+fn past(m: Mind, room: u64, direction: u64) -> u64 {
+    recall(m, m.rooms[room].view.east + dx(direction), m.rooms[room].view.north + dy(direction))
+}
+
+fn crowd(r: Memory) -> u64 { r.ghosts + (if r.beast { 1 } else { 0 }) + (if r.guard { 1 } else { 0 }) }
+
+// A thousand times the chance that a room not yet visited holds a monster, or more than
+// that if it must hold several.
+fn lurking(m: Mind) -> u64 {
+    let seen: u64 = 0
+    for i in 0..m.count { seen = seen + crowd(m.rooms[i]) }
+    if m.count == 10 { 0 } else { less(4, seen) * 1000 / (10 - m.count) }
+}
+
+fn empty(mut r: Memory) { r.ghosts = 0; r.beast = false; r.guard = false; r.awake = false }
+
+// Build the memory from the views alone. What a thrown jar did next door is not seen, so
+// the memory keeps the aim it was thrown with.
+fn remember(history: [View]) -> Mind {
+    let blank = Memory { view: history[0], at: 0, ghosts: 0, beast: false, guard: false, awake: false }
+    let m = Mind { rooms: [blank; 10], count: 0, here: 0, safe: 0, primed: .None }
+    for i in 0..history.len() {
+        let v = history[i]
+        if i > 0 {
+            let p = history[i - 1]
+            if jars_of(v, Jar.Water) < jars_of(p, Jar.Water) || jars_of(v, Jar.Oil) < jars_of(p, Jar.Oil) { m.primed = target(m, p) }
+            if jars_of(v, Jar.Lightning) < jars_of(p, Jar.Lightning) || jars_of(v, Jar.Fire) < jars_of(p, Jar.Fire) {
+                if m.primed is .Some(aim) { empty(mut m.rooms[aim.room]) }
+                if jars_of(v, Jar.Fire) < jars_of(p, Jar.Fire) { m.safe = i + 2 }
+                m.primed = .None
+            }
+        }
+        let room = recall(m, v.east, v.north)
+        if room == 10 { room = m.count; m.count = m.count + 1 }
+        // The beast and guard are one each and the ghosts two, so a monster seen here has
+        // left wherever it was seen before.
+        let ghosts = v.ghosts_asleep + v.ghosts_awake
+        let elsewhere: u64 = 0
+        for j in 0..m.count {
+            if j != room {
+                if v.beast != .None { m.rooms[j].beast = false }
+                if v.guard != .None { m.rooms[j].guard = false }
+                if elsewhere + m.rooms[j].ghosts + ghosts > 2 { m.rooms[j].ghosts = less(2 - ghosts, elsewhere) }
+                elsewhere = elsewhere + m.rooms[j].ghosts
+            }
+        }
+        m.rooms[room] = Memory { view: v, at: i, ghosts, beast: v.beast != .None, guard: v.guard != .None,
+            awake: v.ghosts_awake > 0 || v.beast == .Some(Mood.Awake) || v.guard == .Some(Mood.Awake) }
+        m.here = room
+    }
+    m
+}
+
+// The latest view of a doorway, which may be from its other side.
+fn doorway(m: Mind, room: u64, direction: u64) -> (bool, bool, bool) {
+    let other = past(m, room, direction)
+    let near = m.rooms[room]
+    if other < 10 && m.rooms[other].at > near.at {
+        let v = m.rooms[other].view
+        let back = (direction + 2) % 4
+        return (has_exit(v.doors, back), has_exit(v.webs, back), has_exit(v.traps, back))
+    }
+    (has_exit(near.view.doors, direction), has_exit(near.view.webs, direction), has_exit(near.view.traps, direction))
+}
+
+// What going through a doorway costs: a thousand for each point of health and one for
+// each turn. With the relic every monster is awake.
+fn toll(m: Mind, room: u64, direction: u64, relic: bool) -> u64 {
+    let r = m.rooms[room]
+    let (door, web, trapped) = doorway(m, room, direction)
+    let strikes = if relic || r.awake { crowd(r) } else { 0 }
+    let hurt = strikes * 2 + (if trapped { 2 } else { 0 })
+    let turns: u64 = 1
+    if web { hurt = hurt + strikes * 2; turns = 2 }
+    if door {
+        turns = 2
+        // Whatever hears the door comes to it and strikes as the adventurer leaves.
+        let called: u64 = 0
+        for d in 0..4 {
+            if has_exit(r.view.exits, d) {
+                let other = past(m, room, d)
+                called = called + (if other < 10 { crowd(m.rooms[other]) * 1000 } else { lurking(m) })
+            }
+        }
+        hurt = hurt + (if strikes > 0 { strikes } else { crowd(r) * 2 }) * 2
+        return hurt * 1000 + called * 2 + turns
+    }
+    hurt * 1000 + turns
+}
+
+priv const FAR: u64 = 1000000
+
+// The cheapest known ways from a room: the cost of each room and the first direction
+// taken towards it, or 4 for the room itself.
+@derive(Copy)
+priv struct Ways { cost: [u64; 10], first: [u64; 10] }
+
+fn ways(m: Mind, from: u64, relic: bool) -> Ways {
+    let w = Ways { cost: [FAR; 10], first: [4; 10] }
+    w.cost[from] = 0
+    for _ in 0..m.count {
+        for i in 0..m.count {
+            if w.cost[i] < FAR {
+                for d in 0..4 {
+                    if has_exit(m.rooms[i].view.exits, d) {
+                        let other = past(m, i, d)
+                        if other < 10 {
+                            let cost = w.cost[i] + toll(m, i, d, relic)
+                            if cost < w.cost[other] {
+                                w.cost[other] = cost
+                                w.first[other] = if i == from { d } else { w.first[i] }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    w
+}
+
+// The cheapest doorway to a room not yet visited, as its cost and the first direction.
+fn frontier(m: Mind, w: Ways) -> (u64, u64) {
+    let best = (FAR, 4u64)
+    for i in 0..m.count {
+        for d in 0..4 {
+            if has_exit(m.rooms[i].view.exits, d) && past(m, i, d) == 10 {
+                let cost = w.cost[i] + toll(m, i, d, false)
+                if cost < best.0 { best = (cost, if w.first[i] == 4 { d } else { w.first[i] }) }
+            }
+        }
+    }
+    best
+}
+
+fn relic_room(m: Mind) -> u64 {
+    for i in 0..m.count { if m.rooms[i].view.relic_here { return i } }
+    10
+}
+
+// What is left to pay: fetching the relic and carrying it home, or until it has
+// been found, reaching a new room.
+fn bill(m: Mind) -> u64 {
+    let w = ways(m, m.here, false)
+    let relic = relic_room(m)
+    if relic == 10 { return frontier(m, w).0 }
+    w.cost[relic] + crowd(m.rooms[relic]) * 2000 + 1 + ways(m, relic, true).cost[0]
+}
+
+// A room to clear of sleepers from next door, and the jars to do it with.
+@derive(Copy)
+priv struct Aim { room: u64, from: u64, side: u64, first: Jar, second: Jar }
+
+fn jars_of(v: View, jar: Jar) -> u64 {
+    match jar { Jar.Oil => v.jars_carried.oil, Jar.Water => v.jars_carried.water,
+        Jar.Fire => v.jars_carried.fire, Jar.Lightning => v.jars_carried.lightning }
+}
+
+// Whether a room can be visited and left unharmed.
+fn calm(m: Mind, w: Ways, room: u64) -> bool { w.cost[room] < 1000 && (crowd(m.rooms[room]) == 0 || !m.rooms[room].awake) }
+
+// The nearest calm room with a jar, or 10.
+fn source(m: Mind, w: Ways, jar: Jar) -> u64 {
+    let best: u64 = 10
+    for i in 0..m.count {
+        if m.rooms[i].view.jar_here == .Some(jar) && calm(m, w, i) && (best == 10 || w.cost[i] < w.cost[best]) { best = i }
+    }
+    best
+}
+
+// The clearing that saves most health, with jars carried or within safe reach. Once the
+// first jar has been thrown the second follows it.
+fn target(m: Mind, v: View) -> Option<Aim> {
+    let w = ways(m, m.here, false)
+    let now = bill(m) / 1000
+    let best: Option<Aim> = .None
+    let saved: u64 = 0
+    for (first, second) in [(Jar.Water, Jar.Lightning), (Jar.Oil, Jar.Fire)] {
+        let ready = (jars_of(v, first) > 0 || source(m, w, first) < 10)
+            && (jars_of(v, second) > 0 || source(m, w, second) < 10)
+        if ready {
+            for room in 0..m.count {
+                if crowd(m.rooms[room]) > 0 && !m.rooms[room].awake {
+                    let cleared = m
+                    empty(mut cleared.rooms[room])
+                    let gain = less(now, bill(cleared) / 1000)
+                    for side in 0..4 {
+                        let from = past(m, room, (side + 2) % 4)
+                        if from < 10 && has_exit(m.rooms[from].view.exits, side) && !doorway(m, from, side).0
+                            && calm(m, w, from) && gain > saved {
+                            saved = gain
+                            best = .Some(Aim { room, from, side, first, second })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    best
+}
+
+fn held(v: View) -> u64 {
+    let count = v.salt_carried + v.jars_carried.oil + v.jars_carried.water + v.jars_carried.fire + v.jars_carried.lightning
+    for carried in [v.relic_carried, v.metal_carried, v.meat_carried, v.potion_carried, v.lamp_carried] {
+        if carried { count = count + 1 }
+    }
+    count
+}
+
+fn lay(direction: u64) -> Action {
+    if direction == 0 { Action.SaltNorth } else if direction == 1 { Action.SaltEast }
+    else if direction == 2 { Action.SaltSouth } else { Action.SaltWest }
+}
+
+fn side_of(direction: u64) -> Side {
+    if direction == 0 { Side.North } else if direction == 1 { Side.East }
+    else if direction == 2 { Side.South } else { Side.West }
+}
+
+// Walk on, but drink the potion first if the next step could kill, or once it would all
+// be of use and nothing here strikes.
+fn careful(m: Mind, v: View, direction: u64) -> Action {
+    let strikes = if v.relic_carried || m.rooms[m.here].awake { crowd(m.rooms[m.here]) * 2 } else { 0 }
+    let risk = toll(m, m.here, direction, v.relic_carried) / 1000
+    if v.potion_carried && (risk >= v.health || (v.health <= 4 && strikes == 0)) { return put(Thing.Potion) }
+    toward(direction)
+}
+
+/// The expert script, which plans with the rules for every monster, doorway and jar. It
+/// looks through every room it can reach unharmed, without waking anything, and takes the
+/// potion. Then it clears the sleepers that would cost it most with jars thrown from next
+/// door, and takes the way to the relic and home that costs least health, breaking doors
+/// or crossing the trap only where that is cheapest. It makes no use of metal, meat or the
+/// lamp, and lays salt only to free a slot.
+pub fn expert(history: [View]) -> Action {
+    let v = history[history.len() - 1]
+    let m = remember(history)
+    if v.relic_carried { return careful(m, v, ways(m, m.here, true).first[0]) }
+    // Spare salt would fill the slots.
+    if v.salt_carried > 0 {
+        for d in 0..4 { if has_exit(v.exits, d) && !has_exit(v.salted, d) { return lay(d) } }
+    }
+    if v.turns < m.safe { return Action.Wait }
+    let w = ways(m, m.here, false)
+    if m.primed is .Some(aim) { return Action.ThrowJar { jar: aim.second, side: side_of(aim.side) } }
+    if v.potion_here && held(v) < 3 { return Action.Take }
+    let next = frontier(m, w)
+    if next.0 < 1000 { return careful(m, v, next.1) }
+    for i in 0..m.count {
+        if m.rooms[i].view.potion_here && calm(m, w, i) && i != m.here && held(v) < 3 { return toward(w.first[i]) }
+    }
+    if target(m, v) is .Some(aim) {
+        for jar in [aim.first, aim.second] {
+            if jars_of(v, jar) == 0 && held(v) < 4 {
+                let from = source(m, w, jar)
+                return if from == m.here { Action.Take } else { toward(w.first[from]) }
+            }
+        }
+        if m.here != aim.from { return toward(w.first[aim.from]) }
+        return Action.ThrowJar { jar: aim.first, side: side_of(aim.side) }
+    }
+    let relic = relic_room(m)
+    if relic == 10 { return careful(m, v, next.1) }
+    if relic != m.here { return careful(m, v, w.first[relic]) }
+    if v.potion_carried && (v.health <= 4 || held(v) == 4) { return put(Thing.Potion) }
+    Action.Take
 }
 
 @derive(Copy, Eq, Show)
-priv enum Script { Ignore, Brute, SaltAware, Jars, Things }
+priv enum Script { Ignore, Brute, SaltAware, Expert, Jars, Things }
 
 // The referee holds the state and hands the script nothing but views.
 fn play(seed: u64, mode: Mode, script: Script) -> Vec<Frame> {
@@ -779,6 +1061,7 @@ fn play(seed: u64, mode: Mode, script: Script) -> Vec<Frame> {
             Script.Ignore => explore(history),
             Script.Brute => brute(history),
             Script.SaltAware => salt_aware(history),
+            Script.Expert => expert(history),
             Script.Jars => jar_script(history),
             Script.Things => thing_script(history),
         }
@@ -917,13 +1200,13 @@ fn play_checked(seed: u64, script: Script) -> Frame {
 
 @derive(Copy, Eq, Show)
 priv struct Comparison {
-    ignore: Tally, brute: Tally, salt: Tally,
+    ignore: Tally, brute: Tally, salt: Tally, expert: Tally,
     both_won: u64, only_salt_won: u64, only_brute_won: u64, neither_won: u64,
 }
 
 fn compare(first: u64) -> Comparison {
     let none = Tally { won: 0, lost: 0, timed_out: 0, health: 0, turns: 0 }
-    let c = Comparison { ignore: none, brute: none, salt: none,
+    let c = Comparison { ignore: none, brute: none, salt: none, expert: none,
         both_won: 0, only_salt_won: 0, only_brute_won: 0, neither_won: 0 }
     for seed in first..first + 1000 {
         record(mut c.ignore, play_checked(seed, Script.Ignore))
@@ -931,6 +1214,7 @@ fn compare(first: u64) -> Comparison {
         let salted = play_checked(seed, Script.SaltAware)
         record(mut c.brute, fought)
         record(mut c.salt, salted)
+        record(mut c.expert, play_checked(seed, Script.Expert))
         if fought.score == 1 && salted.score == 1 { c.both_won = c.both_won + 1 }
         else if salted.score == 1 { c.only_salt_won = c.only_salt_won + 1 }
         else if fought.score == 1 { c.only_brute_won = c.only_brute_won + 1 }
@@ -945,6 +1229,7 @@ test "v0 paired scripts on seeds 0 to 999 and every game replays" {
         ignore: Tally { won: 584, lost: 416, timed_out: 0, health: 3378, turns: 11938 },
         brute: Tally { won: 369, lost: 631, timed_out: 0, health: 2412, turns: 11348 },
         salt: Tally { won: 441, lost: 526, timed_out: 33, health: 2784, turns: 20849 },
+        expert: Tally { won: 951, lost: 49, timed_out: 0, health: 7176, turns: 23749 },
         both_won: 358, only_salt_won: 83, only_brute_won: 11, neither_won: 548 }
 }
 
@@ -953,7 +1238,30 @@ test "v0 paired scripts on seeds 1000 to 1999 and every game replays" {
         ignore: Tally { won: 599, lost: 401, timed_out: 0, health: 3348, turns: 11898 },
         brute: Tally { won: 371, lost: 629, timed_out: 0, health: 2234, turns: 11428 },
         salt: Tally { won: 445, lost: 514, timed_out: 41, health: 2698, turns: 23138 },
+        expert: Tally { won: 951, lost: 49, timed_out: 0, health: 7076, turns: 24426 },
         both_won: 362, only_salt_won: 83, only_brute_won: 9, neither_won: 546 }
+}
+
+// The testbed pass marks are judged on the two players they name.
+@derive(Copy, Eq, Show)
+priv struct Marks { brute: Tally, expert: Tally }
+
+fn marks(first: u64) -> Marks {
+    let none = Tally { won: 0, lost: 0, timed_out: 0, health: 0, turns: 0 }
+    let m = Marks { brute: none, expert: none }
+    for seed in first..first + 1000 {
+        record(mut m.brute, play_checked(seed, Script.Brute))
+        record(mut m.expert, play_checked(seed, Script.Expert))
+    }
+    m
+}
+
+test "v0 pass marks on reserved seeds 10000 to 10999" {
+    let _ = dbg(marks(10000))
+}
+
+test "v0 pass marks on reserved seeds 11000 to 11999" {
+    let _ = dbg(marks(11000))
 }
 
 // Entrance at the west end of a corridor, relic one room east of it, metal at the far
