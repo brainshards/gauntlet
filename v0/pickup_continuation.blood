@@ -1,0 +1,109 @@
+namespace v0
+
+// Only Take's training target changes; the hybrid output layout and execution stay intact.
+fn pickup_target(a: Action) -> u64 {
+    if a == Action.Take { 0 } else { hybrid_label(a) }
+}
+
+fn pickup_examples() -> (Vec<VisitedExample>, [u64; 51]) {
+    let data = Vec.new<VisitedExample>()
+    let raw: [u64; 51] = [0; 51]
+    for seed in 0..64 {
+        let s = start(seed, Mode.Training)
+        let h = [observe(s)].to_vec()
+        let actions = Vec.new<Action>()
+        let expert_state = newcomer()
+        while observe(s).outcome == Outcome.Playing {
+            let a = expert(mut expert_state, observe(s))
+            raw[ladder_label(a)] = raw[ladder_label(a)] + 1
+            data.push(VisitedExample { x: visited_inputs(h, actions), action: pickup_target(a) })
+            actions.push(a); s = step(s, a); h.push(observe(s))
+        }
+    }
+    (data, raw)
+}
+
+fn pickup_train(data: [VisitedExample]) -> HybridNet {
+    let initial = visited_initial()
+    let n = HybridNet { w: [0.0; 5088] }
+    for i in 0..5088 { n.w[i] = initial.w[i] }
+    for _ in 0..3 { for e in data {
+        let s = hybrid_scores(n, e.x)
+        for a in 0..48 {
+            let delta = s[a] - bit(a == e.action)
+            for i in 0..106 { n.w[a * 106 + i] = n.w[a * 106 + i] - 0.01 * delta * e.x[i] }
+        }
+    } }
+    n
+}
+
+fn pickup_prediction(n: HybridNet, x: [f64; 106]) -> u64 {
+    let s = hybrid_scores(n, x)
+    let best = 0
+    for a in 1..48 { if s[a] > s[best] { best = a } }
+    best
+}
+
+test "pickup continuation mapping and execution" {
+    assert pickup_target(Action.Take) == 0
+    for i in 0..51 {
+        if i != 4 { assert pickup_target(choices()[i]) == hybrid_label(choices()[i]) }
+    }
+    let s = start(0, Mode.Test)
+    let h = [observe(s)].to_vec()
+    for i in 1..48 { assert hybrid_action(i, h) == choices()[i + 3] }
+    assert hybrid_action(1, h) == Action.Take
+    let n = HybridNet { w: [0.0; 5088] }
+    n.w[106] = 1.0
+    assert hybrid_select(n, h, []) == 1
+    assert hybrid_action(hybrid_select(n, h, []), h) == Action.Take
+    let picked = false
+    for seed in 0..64 {
+        let game = start(seed, Mode.Test)
+        let history = [observe(game)].to_vec()
+        while observe(game).outcome == Outcome.Playing {
+            let a = hybrid_action(0, history)
+            if a == Action.Take {
+                assert observe(game).relic_here || observe(game).salt_here
+                let before = observe(game)
+                game = step(game, a)
+                let after = observe(game)
+                assert (before.relic_here && after.relic_carried) || (before.salt_here && after.salt_carried > before.salt_carried)
+                picked = true
+            } else { game = step(game, a) }
+            history.push(observe(game))
+        }
+    }
+    assert picked
+}
+
+test "pickup continuation paired development diagnostic" {
+    let (data, raw) = pickup_examples()
+    let n = pickup_train(data)
+    let fitted: [u64; 48] = [0; 48]
+    for e in data { let label = pickup_prediction(n, e.x); fitted[label] = fitted[label] + 1 }
+    let control = hybrid_train()
+    let totals: [Result; 3] = [Result { won: 0, deaths: 0, timeout: 0, turns: 0 }; 3]
+    let paired: [u64; 4] = [0; 4]
+    let predictions: [u64; 48] = [0; 48]
+    for seed in 1000..2000 {
+        let candidate = hybrid_play(seed, n, false)
+        let original = hybrid_play(seed, control, false)
+        let forced = hybrid_play(seed, n, true)
+        let others = [original.result, forced.result]
+        add(mut totals[0], candidate.result); add(mut totals[1], original.result); add(mut totals[2], forced.result)
+        for i in 0..48 { predictions[i] = predictions[i] + candidate.counts[i] }
+        for i in 0..2 {
+            if candidate.result.won == 1 && others[i].won == 0 { paired[i * 2] = paired[i * 2] + 1 }
+            if candidate.result.won == 0 && others[i].won == 1 { paired[i * 2 + 1] = paired[i * 2 + 1] + 1 }
+        }
+    }
+    assert totals[1].won == 495 && totals[1].deaths == 312 && totals[1].timeout == 193
+    assert totals[2].won == 599 && totals[2].deaths == 401 && totals[2].timeout == 0
+    for i in 0..3 { dbg(totals[i]) }
+    for i in 0..4 { dbg(paired[i]) }
+    // Each array is in choices() order for raw labels, hybrid output order otherwise.
+    for i in 0..51 { dbg(raw[i]) }
+    for i in 0..48 { dbg(fitted[i]) }
+    for i in 0..48 { dbg(predictions[i]) }
+}
