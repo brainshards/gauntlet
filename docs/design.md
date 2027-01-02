@@ -29,6 +29,33 @@ Health starts at 10 and persists throughout. A ghost attacks for two health afte
 
 A player gets only the current room's observation, including its room number, exits, local ghost and salt, clue, health, relic, turns and outcome; neither seed nor future rooms are exposed. Referee state and replay frames are private diagnostics, not policy input. Recorded actions can be replayed from the seed and compared against every post-action state, observation and score.
 
+### Paired observation-only comparison
+
+This is a disposable scripted experiment, not a V0/V1 pass-mark assessment or a claim about understanding language. The two disjoint sets, selected before examining outcomes, are seeds **0–999** and **1000–1999**, inclusive. Each contains four distinct labeled route/hazard scenarios, one for each seed modulo four, repeated 250 times; these are not 1,000 independent layouts. Room numbers and the exit behavior are fixed simplifications the scripts use for navigation.
+
+Each run starts from the same seed for all three policies. All receive only the current `View`; the referee alone holds the seed and state. The brute policy attacks any unblocked ghost until it disappears; the clue-aware policy salts it when the visible salt clue is present, otherwise attacking. The clue-blanked policy is exactly the clue-aware policy with `clue_salt` removed from each observation. All take the relic when visible, take the left arm from the entrance, move right to the relic, then return by left moves and exit. They do not search or remember unseen rooms. The policies and sets were fixed rather than tuned to the observed sample.
+
+Run from the workspace root with Blood 0.0.30:
+
+```sh
+yard slot run -- blood test -k "journey paired policy comparison and replay" --show-output
+```
+
+The test checks the following literal totals for each set, plus equality of brute and blanked outcomes on every paired start. Health and turns below are means over **all** 1,000 runs, including losses; health is zero on death.
+
+| Set | Policy | Wins / win rate | Mean final health | Mean turns |
+|---|---|---:|---:|---:|
+| 0–999 | brute | 500 / 50% | 2 | 8 |
+| 0–999 | clue-aware | 1000 / 100% | 10 | 7.5 |
+| 0–999 | clue-blanked | 500 / 50% | 2 | 8 |
+| 1000–1999 | brute | 500 / 50% | 2 | 8 |
+| 1000–1999 | clue-aware | 1000 / 100% | 10 | 7.5 |
+| 1000–1999 | clue-blanked | 500 / 50% | 2 | 8 |
+
+In each set, clue-aware wins and brute loses on 500 paired starts; the reverse occurs on zero. Clue-aware versus blanked has the same 500–0 difference, while brute versus blanked has zero differing outcomes. There are no timeouts in these runs. This deliberately small world gives salt unlimited, immediate protection, so the result demonstrates this particular rule and script, not generalization or a language capability.
+
+For a contrast, seed 0 has a ghost on the chosen arm and in the relic room. Brute's post-action health is `Left:10, Attack:8, Attack:6, Attack:4, Right:4, Attack:2, Attack:0`: it dies on turn 7. Clue-aware's is `Left:10, Salt:10, Right:10, Salt:10, Take:10, Left:10, Left:10, Exit:10`: it wins on turn 8. The blanked policy follows the brute trace. The command prints private diagnostic frames for these three runs and replays their actions, checking every state, observation and score; traced and untraced terminal results are checked for parity. These diagnostic frames are never policy input. Steady-state timing is outside this comparison.
+
 ## What we want to find out
 
 1. Can an AI discover how a world works by playing in it, without being told?
