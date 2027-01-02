@@ -1,0 +1,101 @@
+namespace v0
+
+// The additional pickup is based only on the current visible inventory and room.
+fn jar_pickup(history: [View]) -> Action {
+    let v = history[history.len() - 1]
+    let held = v.salt_carried + v.jars_carried.oil + v.jars_carried.water + v.jars_carried.fire + v.jars_carried.lightning
+        + (if v.relic_carried { 1 } else { 0 }) + (if v.metal_carried { 1 } else { 0 })
+        + (if v.meat_carried { 1 } else { 0 }) + (if v.potion_carried { 1 } else { 0 }) + (if v.lamp_carried { 1 } else { 0 })
+    if v.jar_here != .None && !v.relic_here && held < 3 { Action.Take } else { explore(history) }
+}
+
+fn jar_total(v: View) -> u64 {
+    v.jars_carried.oil + v.jars_carried.water + v.jars_carried.fire + v.jars_carried.lightning
+}
+
+priv struct PickupRun { result: Result, pickups: u64, throws: [u64; 16] }
+// kind 0: forced continue, 1: pickup only, 2: pickup plus teacher throws.
+fn pickup_run(seed: u64, kind: u64) -> PickupRun {
+    let s = start(seed, Mode.Test)
+    let h = [observe(s)].to_vec()
+    let player = newcomer()
+    let pickups: u64 = 0
+    let throws: [u64; 16] = [0; 16]
+    while observe(s).outcome == Outcome.Playing {
+        let v = observe(s)
+        let a = if kind == 2 {
+            let advised = expert(mut player, v)
+            let actual = if jar_label(advised) != 0 { advised } else { jar_pickup(h) }
+            if actual != advised { player.plan = Vec.new<Action>(); player.done = 0 }
+            player.last = actual
+            actual
+        } else if kind == 1 { jar_pickup(h) } else { explore(h) }
+        let label = jar_label(a)
+        if label != 0 { throws[label - 1] = throws[label - 1] + 1 }
+        s = step(s, a)
+        let after = observe(s)
+        if jar_total(after) > jar_total(v) { pickups = pickups + jar_total(after) - jar_total(v) }
+        h.push(after)
+    }
+    let v = observe(s)
+    PickupRun { result: Result { won: score(s), deaths: if v.health == 0 { 1 } else { 0 }, timeout: if v.health > 0 && v.outcome == Outcome.Lost { 1 } else { 0 }, turns: v.turns }, pickups, throws }
+}
+
+test "jar pickup leaves a relic slot on fixed history" {
+    let s = start(1000, Mode.Test)
+    s.rooms[s.room].salt = false
+    s.rooms[s.room].jar = .Some(Jar.Oil)
+    s.metal = .Some(99)
+    s.relic = 99
+    s.salt = 2
+    let h = [observe(s)].to_vec()
+    assert jar_pickup(h) == Action.Take
+    s = step(s, jar_pickup(h)); h.push(observe(s))
+    assert observe(s).jars_carried.oil == 1 && observe(s).salt_carried == 2
+    s.rooms[s.room].jar = .Some(Jar.Fire)
+    h.push(observe(s))
+    assert jar_pickup(h) != Action.Take
+    s.relic = s.room
+    h.push(observe(s))
+    assert jar_pickup(h) == Action.Take
+    s = step(s, jar_pickup(h))
+    assert observe(s).relic_carried && observe(s).jars_carried.oil == 1
+}
+
+test "jar pickup teacher throws on fixed starts" {
+    let throws: u64 = 0
+    let pickups: u64 = 0
+    for seed in 1053..1054 {
+        let run = pickup_run(seed, 2)
+        pickups = pickups + run.pickups
+        for count in run.throws { throws = throws + count }
+    }
+    assert pickups > 0 && throws > 0
+}
+
+// Opt-in paired diagnostic; counts gains and losses in row/column order.
+pub fn measure_jar_pickup() {
+    let totals = [Result { won: 0, deaths: 0, timeout: 0, turns: 0 }; 3]
+    let pickups: [u64; 3] = [0; 3]
+    let throws: [[u64; 16]; 3] = [[0; 16]; 3]
+    let gains: [u64; 9] = [0; 9]
+    let losses: [u64; 9] = [0; 9]
+    for seed in 1000..2000 {
+        let runs = [pickup_run(seed, 0), pickup_run(seed, 1), pickup_run(seed, 2)]
+        for i in 0..3 {
+            add(mut totals[i], runs[i].result)
+            pickups[i] = pickups[i] + runs[i].pickups
+            for k in 0..16 { throws[i][k] = throws[i][k] + runs[i].throws[k] }
+            for j in 0..3 {
+                if runs[i].result.won == 1 && runs[j].result.won == 0 { gains[i * 3 + j] = gains[i * 3 + j] + 1 }
+                if runs[i].result.won == 0 && runs[j].result.won == 1 { losses[i * 3 + j] = losses[i * 3 + j] + 1 }
+            }
+        }
+    }
+    for i in 0..3 {
+        dbg(i); dbg(totals[i]); dbg(pickups[i])
+        for j in 0..3 { dbg(j); dbg(gains[i * 3 + j]); dbg(losses[i * 3 + j]) }
+        for k in 0..16 { dbg(k); dbg(throws[i][k]) }
+    }
+    assert pickups[1] > 0 && pickups[2] > 0
+}
