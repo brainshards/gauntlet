@@ -173,3 +173,99 @@ test "journey recorded actions replay all frames across rooms" {
         assert score(state) == frame.score
     }
 }
+
+/// Policies are deliberately given only the current player observation.
+/// The clue-aware policy falls back to brute force when its clue is blanked.
+fn policy(view: View, use_clue: bool) -> Action {
+    if view.ghost_present && !view.salted {
+        if use_clue && view.clue_salt { return Action.Salt }
+        return Action.Attack
+    }
+    if view.relic_here { return Action.Take }
+    if view.room == 0 {
+        if view.relic_carried { return Action.Exit }
+        return Action.Left
+    }
+    if view.room == 3 { return Action.Left }
+    if view.relic_carried { Action.Left } else { Action.Right }
+}
+
+@derive(Copy, Eq, Show)
+struct Result { outcome: Outcome, health: u64, turns: u64 }
+
+// Only the referee sees the seed and state. Frames, when requested, stay here.
+fn play(seed: u64, use_clue: bool, blank: bool, trace: bool) -> Result {
+    let state = start(seed)
+    let frames = Vec.new<Frame>()
+    while observe(state).outcome == Outcome.Playing {
+        let view = observe(state)
+        if blank { view.clue_salt = false }
+        let action = policy(view, use_clue)
+        state = step(state, action)
+        if trace { frames.push(Frame { action, state, view: observe(state), score: score(state) }) }
+    }
+    if trace {
+        let replay = start(seed)
+        for frame in frames {
+            dbg(frame)
+            replay = step(replay, frame.action)
+            assert replay == frame.state
+            assert observe(replay) == frame.view
+            assert score(replay) == frame.score
+        }
+        assert replay == state
+    }
+    let view = observe(state)
+    Result { outcome: view.outcome, health: view.health, turns: view.turns }
+}
+
+// Two fixed disjoint consecutive sets, chosen before examining outcomes.
+fn comparison(first: u64) {
+    let brute_wins: u64 = 0
+    let clue_wins: u64 = 0
+    let blank_wins: u64 = 0
+    let brute_health: u64 = 0
+    let clue_health: u64 = 0
+    let blank_health: u64 = 0
+    let brute_turns: u64 = 0
+    let clue_turns: u64 = 0
+    let blank_turns: u64 = 0
+    let clue_only: u64 = 0
+    let brute_only: u64 = 0
+    for offset in 0..1000 {
+        let seed = first + offset
+        let brute = play(seed, false, false, false)
+        let clue = play(seed, true, false, false)
+        let blank = play(seed, true, true, false)
+        if brute.outcome == Outcome.Won { brute_wins = brute_wins + 1 }
+        if clue.outcome == Outcome.Won { clue_wins = clue_wins + 1 }
+        if blank.outcome == Outcome.Won { blank_wins = blank_wins + 1 }
+        if clue.outcome == Outcome.Won && brute.outcome == Outcome.Lost { clue_only = clue_only + 1 }
+        if brute.outcome == Outcome.Won && clue.outcome == Outcome.Lost { brute_only = brute_only + 1 }
+        brute_health = brute_health + brute.health
+        clue_health = clue_health + clue.health
+        blank_health = blank_health + blank.health
+        brute_turns = brute_turns + brute.turns
+        clue_turns = clue_turns + clue.turns
+        blank_turns = blank_turns + blank.turns
+        assert brute == blank
+    }
+    assert brute_wins == 500 && blank_wins == 500 && clue_wins == 1000
+    assert clue_only == 500 && brute_only == 0
+    assert brute_health == 2000 && blank_health == 2000 && clue_health == 10000
+    assert brute_turns == 8000 && blank_turns == 8000 && clue_turns == 7500
+}
+
+test "journey paired policy comparison and replay" {
+    comparison(0)
+    comparison(1000)
+    let brute = play(0, false, false, true)
+    let clue = play(0, true, false, true)
+    let blank = play(0, true, true, true)
+    assert brute == play(0, false, false, false)
+    assert clue == play(0, true, false, false)
+    assert blank == play(0, true, true, false)
+    assert brute.outcome == Outcome.Lost && brute.health == 0 && brute.turns == 7
+    assert clue.outcome == Outcome.Won && clue.health == 10 && clue.turns == 8
+    assert blank == brute
+}
