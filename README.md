@@ -6,7 +6,7 @@ Nothing here works yet. The [design](docs/design.md) describes the first game, a
 
 ## Building
 
-The game is written in [Blood](https://github.com/anomalyco/blood). You need v0.0.28.
+The game is written in [Blood](https://github.com/anomalyco/blood). You need v0.0.30.
 
 ```text
 blood check && blood test
