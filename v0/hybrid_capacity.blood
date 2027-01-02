@@ -1,0 +1,186 @@
+namespace v0
+
+// Width zero is linear. Only the active portions of these arrays are trainable.
+priv struct CapacityNet { width: u64, linear: [f64; 5088], hidden: [f64; 13568], output: [f64; 6144], finite: bool }
+
+fn capacity_examples() -> Vec<VisitedExample> {
+    let data = Vec.new<VisitedExample>()
+    for seed in 0..64 {
+        let s = start(seed, Mode.Training)
+        let h = [observe(s)].to_vec()
+        let actions = Vec.new<Action>()
+        let e = newcomer()
+        while observe(s).outcome == Outcome.Playing {
+            let a = expert(mut e, observe(s))
+            data.push(VisitedExample { x: visited_inputs(h, actions), action: hybrid_label(a) })
+            actions.push(a); s = step(s, a); h.push(observe(s))
+        }
+    }
+    data
+}
+
+@overflow(wrap)
+fn capacity_initial(width: u64, seed: u64) -> CapacityNet {
+    assert width == 0 || width == 8 || width == 128
+    let n = CapacityNet { width, linear: [0.0; 5088], hidden: [0.0; 13568], output: [0.0; 6144], finite: true }
+    let r = seed
+    if width == 0 {
+        for i in 0..5088 {
+            r = r * 6364136223846793005 + 1442695040888963407
+            n.linear[i] = ((r >> 32) % 2001).to_f64() / 100000.0 - 0.01
+        }
+    } else {
+        // Uniform [-sqrt(3/fan-in), sqrt(3/fan-in)], rounded constants.
+        for i in 0..width * 106 {
+            r = r * 6364136223846793005 + 1442695040888963407
+            n.hidden[i] = (((r >> 32) % 2001).to_f64() / 1000.0 - 1.0) * 0.16823164622761327
+        }
+        let bound = if width == 8 { 0.6123724356957945 } else { 0.15309310892394862 }
+        for i in 0..width * 48 {
+            r = r * 6364136223846793005 + 1442695040888963407
+            n.output[i] = (((r >> 32) % 2001).to_f64() / 1000.0 - 1.0) * bound
+        }
+    }
+    n
+}
+fn capacity_finite(x: f64) -> bool { x <= 1.7976931348623157e308 && x >= -1.7976931348623157e308 }
+fn capacity_hidden(n: CapacityNet, x: [f64; 106]) -> [f64; 128] {
+    let h: [f64; 128] = [0.0; 128]
+    for j in 0..n.width {
+        for i in 0..106 { h[j] = h[j] + n.hidden[j * 106 + i] * x[i] }
+        if h[j] < 0.0 { h[j] = 0.0 }
+    }
+    h
+}
+fn capacity_scores(n: CapacityNet, x: [f64; 106]) -> [f64; 48] {
+    let s: [f64; 48] = [0.0; 48]
+    if n.width == 0 {
+        for a in 0..48 { for i in 0..106 { s[a] = s[a] + n.linear[a * 106 + i] * x[i] } }
+    } else {
+        let h = capacity_hidden(n, x)
+        for a in 0..48 { for j in 0..n.width { s[a] = s[a] + n.output[a * n.width + j] * h[j] } }
+    }
+    s
+}
+fn capacity_choice(n: CapacityNet, x: [f64; 106]) -> u64 {
+    let s = capacity_scores(n, x)
+    let best: u64 = 0
+    for a in 1..48 { if s[a] > s[best] { best = a } }
+    best
+}
+fn capacity_update(mut n: CapacityNet, e: VisitedExample) {
+    let s = capacity_scores(n, e.x)
+    for a in 0..48 { if !capacity_finite(s[a]) { n.finite = false } }
+    if !n.finite { return }
+    if n.width == 0 {
+        for a in 0..48 {
+            let delta = s[a] - bit(a == e.action)
+            for i in 0..106 {
+                let k = a * 106 + i
+                n.linear[k] = n.linear[k] - 0.01 * delta * e.x[i]
+                if !capacity_finite(n.linear[k]) { n.finite = false }
+            }
+        }
+    } else {
+        let h = capacity_hidden(n, e.x)
+        let grad: [f64; 128] = [0.0; 128]
+        for a in 0..48 {
+            let delta = s[a] - bit(a == e.action)
+            for j in 0..n.width {
+                let k = a * n.width + j
+                grad[j] = grad[j] + delta * n.output[k]
+                n.output[k] = n.output[k] - 0.01 * delta * h[j]
+                if !capacity_finite(n.output[k]) { n.finite = false }
+            }
+        }
+        for j in 0..n.width { if h[j] > 0.0 { for i in 0..106 {
+            let k = j * 106 + i
+            n.hidden[k] = n.hidden[k] - 0.01 * grad[j] * e.x[i]
+            if !capacity_finite(n.hidden[k]) { n.finite = false }
+        } } }
+    }
+}
+fn capacity_train(width: u64, seed: u64, data: [VisitedExample]) -> CapacityNet {
+    let n = capacity_initial(width, seed)
+    for _ in 0..3 { for e in data { if n.finite { capacity_update(mut n, e) } } }
+    n
+}
+fn capacity_loss(n: CapacityNet, e: VisitedExample) -> f64 {
+    let s = capacity_scores(n, e.x)
+    let loss = 0.0
+    for a in 0..48 { let d = s[a] - bit(a == e.action); loss = loss + d * d }
+    loss
+}
+fn capacity_play(seed: u64, n: CapacityNet) -> HybridRun {
+    let s = start(seed, Mode.Test)
+    let h = [observe(s)].to_vec()
+    let actions = Vec.new<Action>()
+    let counts: [u64; 48] = [0; 48]
+    while observe(s).outcome == Outcome.Playing {
+        let label = capacity_choice(n, visited_inputs(h, actions))
+        counts[label] = counts[label] + 1
+        let a = hybrid_action(label, h)
+        actions.push(a); s = step(s, a); h.push(observe(s))
+    }
+    let v = observe(s)
+    HybridRun { result: Result { won: score(s), deaths: if v.health == 0 { 1 } else { 0 }, timeout: if v.health > 0 && v.outcome == Outcome.Lost { 1 } else { 0 }, turns: v.turns }, counts }
+}
+
+test "capacity dimensions, mapping and finite deterministic learning" {
+    let widths: [u64; 3] = [0, 8, 128]
+    let parameters: [u64; 3] = [5088, 1232, 19712]
+    for k in 0..3 {
+        let width = widths[k]
+        let count: u64 = if width == 0 { 5088 } else { width * 106 + 48 * width }
+        assert count == parameters[k]
+        let x: [f64; 106] = [0.0; 106]
+        x[0] = 1.0
+        let e = VisitedExample { x, action: 1 }
+        let n = capacity_initial(width, 12345)
+        let before = capacity_loss(n, e)
+        capacity_update(mut n, e)
+        assert n.finite && capacity_loss(n, e) < before
+        let a = capacity_train(width, 12345, [e])
+        let b = capacity_train(width, 12345, [e])
+        assert a.finite && b.finite && a.linear == b.linear && a.hidden == b.hidden && a.output == b.output
+    }
+    for i in 0..4 { assert hybrid_label(choices()[i]) == 0 }
+    let h = [observe(start(0, Mode.Test))]
+    assert hybrid_action(0, h) == explore(h)
+    for i in 1..48 { assert hybrid_label(choices()[i + 3]) == i && hybrid_action(i, h) == choices()[i + 3] }
+    assert hybrid_action(1, h) == Action.Take && hybrid_action(3, h) == Action.Attack
+}
+
+test "hybrid capacity paired development diagnostic" {
+    let data = capacity_examples()
+    let widths: [u64; 3] = [0, 8, 128]
+    let seeds: [u64; 3] = [12345, 23456, 34567]
+    let forced_net = HybridNet { w: [0.0; 5088] }
+    for width in widths { for init_seed in seeds {
+        let n = capacity_train(width, init_seed, data)
+        dbg(width); dbg(init_seed); dbg(n.finite)
+        if n.finite {
+            let correct: [u64; 3] = [0; 3]
+            let denominators: [u64; 3] = [0; 3]
+            for e in data {
+                let group = if e.action == 0 { 0 } else { if e.action == 1 { 1 } else { 2 } }
+                denominators[group] = denominators[group] + 1
+                if capacity_choice(n, e.x) == e.action { correct[group] = correct[group] + 1 }
+            }
+            let totals = Result { won: 0, deaths: 0, timeout: 0, turns: 0 }
+            let gains: u64 = 0; let losses: u64 = 0
+            let counts: [u64; 48] = [0; 48]
+            for seed in 1000..2000 {
+                let run = capacity_play(seed, n)
+                let forced = hybrid_play(seed, forced_net, true)
+                add(mut totals, run.result)
+                if run.result.won == 1 && forced.result.won == 0 { gains = gains + 1 }
+                if run.result.won == 0 && forced.result.won == 1 { losses = losses + 1 }
+                for i in 0..48 { counts[i] = counts[i] + run.counts[i] }
+            }
+            for i in 0..3 { dbg(correct[i]); dbg(denominators[i]) }
+            dbg(totals); dbg(gains); dbg(losses)
+            for i in 0..48 { dbg(counts[i]) }
+        }
+    } }
+}
