@@ -1,6 +1,6 @@
 # The first dungeon: design draft
 
-Status: agreed as the starting design. Disposable experiments exist, and so does a [first slice of V0](#v0-first-slice-fetch-the-relic) with ghosts, a beast, an armoured guard, salt, noise, doors, throwing, fire, oil, water, lightning, meat, light and a healing potion; the rest of the game described below is not built yet. Every number is a starting guess, to be tuned in V0.
+Status: agreed as the starting design. Disposable experiments exist, and so does a [first slice of V0](#v0-first-slice-fetch-the-relic) with ghosts, a beast, an armoured guard, salt, noise, doors, throwing, fire, oil, water, lightning, meat, light, a healing potion and a trap, in training and test dungeons; the rest of the game described below is not built yet. Every number is a starting guess, to be tuned in V0.
 
 ## Disposable room preflight
 
@@ -66,11 +66,11 @@ The [multi-room tracing measurement](journey-tracing-measurement.md) reports war
 
 ## V0 first slice: fetch the relic
 
-The `v0` package starts step 1 of the order of work. It is separate from the disposable experiments above and replaces none of their results. It has the ten-room grid, the relic, the way home, ghosts, salt to stop them, wooden doors, a web, one piece of metal to throw, jars of oil, water, fire and lightning, noise, a beast, an armoured guard, meat, a healing potion and a lamp (world rules 1 to 10, and 12 to 14). It has no traps (rule 11), no words, and no expert script that knows every rule yet.
+The `v0` package starts step 1 of the order of work. It is separate from the disposable experiments above and replaces none of their results. It has the ten-room grid, the relic, the way home, ghosts, salt to stop them, wooden doors, a web, one piece of metal to throw, jars of oil, water, fire and lightning, noise, a beast, an armoured guard, meat, a healing potion, a lamp and a trap (all 14 world rules). It has no words, and no expert script that knows every rule yet.
 
-**The dungeon.** The starting number alone decides it. Ten rooms grow one at a time inside a five-by-five grid, each joined to a room already there, so every room can be reached. Each remaining wall between neighbouring rooms then opens with a one-in-four chance, which gives some dungeons loops. Every exit works both ways. The entrance and the relic are in two different rooms, chosen at random. Four single portions of salt lie in four different rooms, chosen at random from the eight that are neither the entrance nor the relic's. Two sleeping ghosts are in two different rooms, chosen at random from the nine that are not the entrance, so a ghost can share a room with the relic or with salt. One piece of metal lies in a room chosen at random from the four that are not the entrance and hold neither the relic nor salt. Two different doorways, chosen at random from all of them, start with a closed wooden door. Metal and doors are drawn last, so they leave the rooms, relic, salt and ghosts of every starting number as they were before metal and doors existed. After them, for the same reason, come the web and the jars. One more doorway, chosen at random from those without a door, starts with a web across it. Five jars, two of oil and one each of water, fire and lightning, lie in five different rooms chosen at random from the nine that are not the entrance, so a jar can share a room with anything else. Last, and again so that nothing above changes, come the other monsters and items. One sleeping beast and one sleeping armoured guard are in two more rooms chosen at random from those that are not the entrance and hold no ghost, so the four monsters start in four different rooms. One piece of meat, one healing potion and one lamp lie in three different rooms chosen at random from those that are not the entrance and hold no jar. Every floor starts bare.
+**The dungeon.** The starting number and the mode, training or test, alone decide it. This describes a test dungeon; [what training leaves out](#training-and-test-dungeons) comes after. Ten rooms grow one at a time inside a five-by-five grid, each joined to a room already there, so every room can be reached. Each remaining wall between neighbouring rooms then opens with a one-in-four chance, which gives some dungeons loops. Every exit works both ways. The entrance and the relic are in two different rooms, chosen at random. Four single portions of salt lie in four different rooms, chosen at random from the eight that are neither the entrance nor the relic's. Two sleeping ghosts are in two different rooms, chosen at random from the nine that are not the entrance, so a ghost can share a room with the relic or with salt. One piece of metal lies in a room chosen at random from the four that are not the entrance and hold neither the relic nor salt. Two different doorways, chosen at random from all of them, start with a closed wooden door. Metal and doors are drawn last, so they leave the rooms, relic, salt and ghosts of every starting number as they were before metal and doors existed. After them, for the same reason, come the web and the jars. One more doorway, chosen at random from those without a door, starts with a web across it. Five jars, two of oil and one each of water, fire and lightning, lie in five different rooms chosen at random from the nine that are not the entrance, so a jar can share a room with anything else. Last, and again so that nothing above changes, come the other monsters and items. One sleeping beast and one sleeping armoured guard are in two more rooms chosen at random from those that are not the entrance and hold no ghost, so the four monsters start in four different rooms. One piece of meat, one healing potion and one lamp lie in three different rooms chosen at random from those that are not the entrance and hold no jar. After all of these, one more doorway, chosen at random from those with neither a door nor a web, has a trap. Every floor starts bare.
 
-**Turns.** The actions are north, east, south, west, take, wait, attack, use salt on the north, east, south or west doorway, throw the metal north, east, south or west, use a jar of any of the four kinds or throw one north, east, south or west, use the meat, the potion or the lamp or throw one north, east, south or west, and read. Each costs one turn, including one with no effect, such as a move into a wall or a take with nothing there. Take picks up one item: the relic first, then salt, then metal, then a jar, meat, the potion or the lamp, no two of which start in one room (if they come to share one, they are taken in that order). **Read** is always allowed and does nothing but use the turn, because V0 has no words to read. Stepping into the entrance alive with the relic wins at once; there is no exit action, and being at the entrance without the relic ends nothing. A game not won by the end of turn 300 is lost; a win on turn 300 counts. Health starts at 10, only monsters, fire and lightning lower it, and only drinking the potion restores it. Reaching 0 loses at once, even on the step into the entrance. After a win or a loss, actions change nothing. The score is 1 for a win and 0 otherwise.
+**Turns.** The actions are north, east, south, west, take, wait, attack, use salt on the north, east, south or west doorway, throw the metal north, east, south or west, use a jar of any of the four kinds or throw one north, east, south or west, use the meat, the potion or the lamp or throw one north, east, south or west, and read. Each costs one turn, including one with no effect, such as a move into a wall or a take with nothing there. Take picks up one item: the relic first, then salt, then metal, then a jar, meat, the potion or the lamp, no two of which start in one room (if they come to share one, they are taken in that order). **Read** is always allowed and does nothing but use the turn, because V0 has no words to read. Stepping into the entrance alive with the relic wins at once; there is no exit action, and being at the entrance without the relic ends nothing. A game not won by the end of turn 300 is lost; a win on turn 300 counts. Health starts at 10, only monsters, fire, lightning and the trap lower it, and only drinking the potion restores it. Reaching 0 loses at once, even on the step into the entrance. After a win or a loss, actions change nothing. The score is 1 for a win and 0 otherwise.
 
 **Inventory.** There are four slots. The relic, the metal, each portion of salt, each jar, the meat, the potion and the lamp fill one each. Take with no free slot does nothing. Using salt, throwing the metal, or using or throwing anything else frees its slot. Only the meat and the lamp can be put down quietly.
 
@@ -79,6 +79,8 @@ The `v0` package starts step 1 of the order of work. It is separate from the dis
 **Doors.** A closed door is seen from both of its rooms. Moving into it breaks it for good and uses the turn, and the adventurer stays where they are; the next move goes through. There is no separate action for this, no way to open a door quietly and no way to close one. A door stops the adventurer and anything thrown. It also stops the beast and the guard, which neither break it nor open it. It does not stop ghosts, which only salt does, and salt can be laid across its doorway before or after it is broken.
 
 **Webs.** A web is seen from both of its rooms. Moving into it tears it for good and uses the turn, just as with a door, but makes no noise. It stops only the adventurer: monsters and thrown things pass through and leave it whole.
+
+**Trap.** A trap is seen from both of its rooms. The first to walk through its doorway, either way, sets it off and still arrives: the adventurer loses two health, as from a monster's blow, and a monster of any kind loses three strength, which armour does not stop. It is then gone for good. If several cross in one turn, the adventurer is first, then the ghosts, the beast and the guard. Setting it off is silent and wakes nothing. Thrown things fly over it, fire and water leave it alone, and there is no way to disarm, move or make one. Monsters take no notice of it when they choose a route.
 
 **Jars.** Using a jar breaks it in the adventurer's own room. Throwing it breaks it where thrown metal would land: in the next room, or in the adventurer's own when a wall or a closed door is in the way. Either way the jar is spent, even if it changes nothing. Using or throwing a jar that is not carried does nothing. Breaking a jar is silent.
 
@@ -99,7 +101,7 @@ The `v0` package starts step 1 of the order of work. It is separate from the dis
 
 **Noise.** Three things make a noise, and nothing else does: breaking a door and attacking a monster, both in the adventurer's room, and thrown metal, in the room where it lands. Walking, taking, using salt, waiting, reading, drinking, attacking with no monster there and being struck by one are silent, and so is throwing anything but metal. A noise wakes every sleeping monster in its own room and in every room joined to that one by a doorway, whether or not the doorway has salt or a closed door. It wakes nothing through a wall or two rooms away. A monster already awake hears every noise in the dungeon; one that sleeps through a noise has not heard it. Each monster remembers only the last noise it heard, and the noise that wakes it counts.
 
-**Monsters.** Ghosts, the beast and the guard each have three strength and begin asleep. A sleeping monster does nothing. Picking up the relic wakes every monster, wherever it is, but is not a noise; otherwise only noise wakes one. An attack strikes one monster in the room: a ghost first, the lowest-numbered if there are two, then the beast, then the guard. It removes one strength from a ghost or the beast. It does nothing to the guard, whose armour turns the blade, but is still a noise. Only fire and lightning hurt the guard. A monster with no strength left is gone. Everything is decided in this order each turn:
+**Monsters.** Ghosts, the beast and the guard each have three strength and begin asleep. A sleeping monster does nothing. Picking up the relic wakes every monster, wherever it is, but is not a noise; otherwise only noise wakes one. An attack strikes one monster in the room: a ghost first, the lowest-numbered if there are two, then the beast, then the guard. It removes one strength from a ghost or the beast. It does nothing to the guard, whose armour turns the blade, but is still a noise. Only fire, lightning and the trap hurt the guard. A monster with no strength left is gone. Everything is decided in this order each turn:
 
 1. The adventurer's action happens, including any noise and waking, a jar's or potion's effect and any door or web it burns.
 2. An awake beast in a room where meat lies starts to eat.
@@ -109,21 +111,45 @@ The `v0` package starts step 1 of the order of work. It is separate from the dis
 
 A monster that is awake but has heard no noise, which only taking the relic can bring about, stays where it is until it hears one or, for a ghost, sees the lamp. It still strikes an adventurer who is with it. Monsters never know where the adventurer is, but a ghost that sees a carried lamp follows it.
 
-There is no chance in any of this. Three strength, two damage and ten health are carried over from the earlier experiments. The counts, the placement, the rules for doors, webs, throwing, jars, fire, noise, meat, the potion, light, the beast and the guard, and the scripts below were written down before any game was measured with them and were not changed afterwards.
+There is no chance in any of this. Three strength, two damage and ten health are carried over from the earlier experiments. The counts, the placement, the rules for doors, webs, the trap, throwing, jars, fire, noise, meat, the potion, light, the beast and the guard, and the scripts below were written down before any game was measured with them and were not changed afterwards.
 
-**What a player sees.** The current room only: its exits, which of its doorways are salted or have a closed door or a web, whether the relic, salt or metal is there, which jar is there, whether the meat, potion or lamp is there, whether its floor is bare, oiled or wet, whether it is burning, how many sleeping and awake ghosts are there, whether the beast is there and is asleep, awake or eating, whether the guard is there and is asleep or awake, and its place counted in rooms east and north of the entrance, plus whether the relic is carried, how much salt is carried, whether the metal is carried, how many jars of each kind are carried, whether the meat, potion and lamp are carried, health, turns and the outcome. A monster's remaining strength, the noise it is heading for, how long a beast will go on eating and how long a fire will last are not shown. A room lit on a bare floor has burnt out by the time it is next seen, so only the harm and the missing doors and webs show it burned. The place lets a player recognise a room it has visited, and it could be worked out from the player's own moves. The starting number, the contents of other rooms, the other rooms themselves and the position inside the five-by-five grid are not shown.
+**What a player sees.** The current room only: its exits, which of its doorways are salted or have a closed door, a web or a trap, whether the relic, salt or metal is there, which jar is there, whether the meat, potion or lamp is there, whether its floor is bare, oiled or wet, whether it is burning, how many sleeping and awake ghosts are there, whether the beast is there and is asleep, awake or eating, whether the guard is there and is asleep or awake, and its place counted in rooms east and north of the entrance, plus whether the relic is carried, how much salt is carried, whether the metal is carried, how many jars of each kind are carried, whether the meat, potion and lamp are carried, health, turns and the outcome. A monster's remaining strength, the noise it is heading for, how long a beast will go on eating and how long a fire will last are not shown. A room lit on a bare floor has burnt out by the time it is next seen, so only the harm and the missing doors and webs show it burned. The place lets a player recognise a room it has visited, and it could be worked out from the player's own moves. The starting number, the mode, the contents of other rooms, the other rooms themselves and the position inside the five-by-five grid are not shown.
 
 **The scripts.** Each script's only input is the list of views so far; it is never given the starting number or the referee's state. All three share one exploring script:
 
-- **Ignore** is the exploring script alone. It takes the relic when it sees it, and takes salt when it sees it and carries fewer than three portions, which keeps a slot for the relic. Otherwise it enters the first unvisited room in the order north, east, south, west, and when there is none goes back the way it first entered the room. With the relic it goes back that way to the entrance, which is not always the shortest way. It pays no attention to ghosts, and breaks any door and tears any web in its way by walking on.
+- **Ignore** is the exploring script alone. It takes the relic when it sees it, and takes salt when it sees it and carries fewer than three portions, which keeps a slot for the relic. Otherwise it enters the first unvisited room in the order north, east, south, west, and when there is none goes back the way it first entered the room. With the relic it goes back that way to the entrance, which is not always the shortest way. It pays no attention to ghosts, and breaks any door, tears any web and sets off any trap in its way by walking on.
 - **Brute** attacks whenever an awake ghost is in the room, and otherwise explores.
 - **Salt-aware** acts only when an awake ghost is in the room. If the doorway on its way home is unsalted and it has salt, it salts that doorway; once the doorway is salted, it walks through, leaving the ghost behind. With no salt it attacks. Otherwise it explores.
 
 No script takes notice of the beast or the guard: all three walk on past them, and brute answers only ghosts, so that brute and salt-aware still differ in one thing. No script picks up or uses the metal, a jar, the meat, the potion or the lamp, or reads, or listens for what its own noise will do. No script attacks a sleeping ghost, and brute carries salt it never uses. So on one starting number all three make the same moves until the first turn that begins beside an awake ghost, and brute and salt-aware differ only in how they answer it. Ignore is there to show what walking on without either answer is worth.
 
+### Training and test dungeons
+
+One starting number gives the same rooms, doorways and placement in both modes. A test dungeon has everything described above. A training dungeon is that dungeon with just enough left out that none of the three set-ups [held back from training](#the-worlds-rules) can happen in it. The player carries things between rooms, so no arrangement of rooms could prevent them; only a missing ingredient can.
+
+Each set-up is defined twice. It is **used** when this happens in play:
+
+- **Oil:** a monster walks towards a noise into a room with oil on its floor, and the oil catches while that monster is still there. Washing the oil away first undoes it.
+- **Light:** a ghost goes from one room to another because it sees the lamp, whether the lamp is carried or lying there.
+- **Trap:** the guard sets off the trap. Only noise makes a guard walk, so it was led there.
+
+It is **offered** by a dungeon, at the start or at any later turn, while all its ingredients are left anywhere, carried or not:
+
+- **Oil:** a monster; oil, in a jar or on a floor; and fire, in a jar or burning.
+- **Light:** a ghost and the lamp.
+- **Trap:** the guard and the trap.
+
+Noise is not in the list because there is no way to take it out: an attack on any monster makes one. Nothing in the game makes a new monster, jar, lamp or trap, so a set-up that is not offered at the start can never be used, whatever the player does.
+
+Offered means that the ingredients are there, not that every dungeon makes the set-up easy. To show that it can be done, the tests also play seeds 2000–2199 with a simple plan for each set-up that knows the whole dungeon. In the 200 test dungeons the plans bring off oil in 140, light in 194 and the trap in 36; a miss means only that the plan failed there. In the training dungeons of the same seeds they bring off none. On seeds 12000–13999, every test dungeon offers all three set-ups and no training dungeon offers any.
+
+The choices for a training dungeon are drawn after everything else. First, with equal chances, it leaves out both jars of oil, or the jar of fire, or all four monsters. If the monsters stay, it then leaves out, with even chances, either both ghosts or the lamp, and, again with even chances, either the guard or the trap. The dungeons without monsters are there so that training can still show that oil burns and carries fire.
+
+The referee's state holds the mode and which set-ups have been used, so every replay frame records both. Neither is in the player's view.
+
 ### Fighting against scarce salt
 
-This comparison is exploratory. It is not the testbed pass mark, and nothing was trained. The sets are seeds **0–999** and **1000–1999**, inclusive, chosen in advance. They have now been looked at, so the full check at the end of step 1 must use fresh ones.
+This comparison is exploratory. It is not the testbed pass mark, and nothing was trained. The sets are seeds **0–999** and **1000–1999**, inclusive, chosen in advance. Every game uses a test dungeon. They have now been looked at, so the full check at the end of step 1 must use fresh ones.
 
 Run from the workspace root with Blood 0.0.30:
 
@@ -135,70 +161,73 @@ Outside the shared build host, leave out `yard slot run --`. The tests check eve
 
 | Set | Script | Wins | Deaths | Timeouts | Mean final health | Mean turns |
 |---|---|---:|---:|---:|---:|---:|
-| 0–999 | ignore | 624 (62.4%) | 376 | 0 | 3.784 | 12.263 |
-| 0–999 | brute | 377 (37.7%) | 623 | 0 | 2.596 | 11.668 |
-| 0–999 | salt-aware | 469 (46.9%) | 486 | 45 | 3.124 | 24.569 |
-| 1000–1999 | ignore | 645 (64.5%) | 355 | 0 | 3.854 | 12.298 |
-| 1000–1999 | brute | 368 (36.8%) | 632 | 0 | 2.452 | 11.706 |
-| 1000–1999 | salt-aware | 465 (46.5%) | 482 | 53 | 3.072 | 26.872 |
+| 0–999 | ignore | 584 (58.4%) | 416 | 0 | 3.378 | 11.938 |
+| 0–999 | brute | 369 (36.9%) | 631 | 0 | 2.412 | 11.348 |
+| 0–999 | salt-aware | 441 (44.1%) | 526 | 33 | 2.784 | 20.849 |
+| 1000–1999 | ignore | 599 (59.9%) | 401 | 0 | 3.348 | 11.898 |
+| 1000–1999 | brute | 371 (37.1%) | 629 | 0 | 2.234 | 11.428 |
+| 1000–1999 | salt-aware | 445 (44.5%) | 514 | 41 | 2.698 | 23.138 |
 
 Brute and salt-aware on the same starting numbers:
 
 | Set | Both win | Only salt-aware wins | Only brute wins | Neither wins | Salt-aware's lead |
 |---|---:|---:|---:|---:|---:|
-| 0–999 | 360 | 109 | 17 | 514 | 9.2 points |
-| 1000–1999 | 354 | 111 | 14 | 521 | 9.7 points |
+| 0–999 | 358 | 83 | 11 | 548 | 7.2 points |
+| 1000–1999 | 362 | 83 | 9 | 546 | 7.4 points |
 
-Between the two sets, the win rate differs by 2.1 points for ignore, 0.9 for brute and 0.4 for salt-aware, and salt-aware's lead over brute by 0.5.
+Between the two sets, the win rate differs by 1.5 points for ignore, 0.2 for brute and 0.4 for salt-aware, and salt-aware's lead over brute by 0.2.
 
 Each set has 1,000 distinct layouts. The two sets share one, so there are 1,999 in all. Two layouts count as the same when their rooms, exits and relic match as seen from the entrance, wherever they sit in the grid; monsters, salt, doors, webs and the other items are not compared. Replaying each game's starting number and actions gives the same state, view and score after every turn.
 
-Adding the beast and the guard changed these figures. The scripts and the earlier placement are the same, but two more monsters now wake with the relic or a noise, walk to noises and strike, and salt stops neither. Every script wins less often: ignore won 88.2% of each set before, brute 60.9 and 58.4%, and salt-aware 66.1 and 66.7%. Salt-aware's timeouts fell from 264 to 98.
+Adding the trap changed these figures. The scripts and everything else in the dungeon are the same, but no script knows about the trap, so some games now lose two health to it. Ignore won 62.4 and 64.5% before, brute 37.7 and 36.8%, and salt-aware 46.9 and 46.5%. Salt-aware's timeouts fell from 98 to 74.
 
-Adding the web and jars, before that, changed the figures a little. The scripts leave jars alone, but tearing the web costs a turn, so games run about half a turn longer. Ignore won 884 and 885 before; brute and salt-aware win and lose exactly as often as they did.
+Adding the beast and the guard, before that, changed the figures too. The scripts and the earlier placement are the same, but two more monsters wake with the relic or a noise, walk to noises and strike, and salt stops neither. Every script won less often afterwards: ignore won 88.2% of each set before, brute 60.9 and 58.4%, and salt-aware 66.1 and 66.7%. Salt-aware's timeouts fell from 264 to 98.
+
+Adding the web and jars, earlier still, changed the figures a little. The scripts leave jars alone, but tearing the web costs a turn, so games run about half a turn longer. Ignore won 884 and 885 before; brute and salt-aware win and lose exactly as often as they did.
 
 The figures before those replaced others measured before noise, doors and metal were added, when awake ghosts always knew where the adventurer was. The scripts are the same. Ghosts now come only when a noise calls them, so every script wins more often: ignore won 56.7 and 57.3% before, brute 16.0 and 15.0%, and salt-aware 58.3 and 55.3%.
 
-**What it shows.** On these dungeons, walking on past monsters beats both answers to ghosts: ignore wins 15.5 and 18.0 points more often than salt-aware. An awake monster that hears nothing new does not follow, so stopping to answer a ghost mostly costs health, and fighting calls every other monster that is awake or near. Salt still beats fighting. All 98 of salt-aware's timeouts are one fault in that script: a door it broke woke a ghost before it had the relic, it retreated behind its salt to the entrance, found no unvisited room it could still reach by its own rule, and waited there until turn 300.
+**What it shows.** On these dungeons, walking on past monsters beats both answers to ghosts: ignore wins 14.3 and 15.4 points more often than salt-aware. An awake monster that hears nothing new does not follow, so stopping to answer a ghost mostly costs health, and fighting calls every other monster that is awake or near. Salt still beats fighting. All 74 of salt-aware's timeouts are one fault in that script: a door it broke woke a ghost before it had the relic, it retreated behind its salt to the entrance, found no unvisited room it could still reach by its own rule, and waited there until turn 300.
 
-**Two contrasting games.** Seed 36 is the first that salt-aware wins and brute loses. Both scripts wake the ghost in the relic's room by taking the relic on turn 4, which leaves them eight health. From there, the health after each action is:
+**Two contrasting games.** Seed 36 is the first that salt-aware wins and brute does not. Both scripts set off the trap on the first move, then wake the ghost in the relic's room by taking the relic on turn 4, which leaves them six health. From there, the health after each action is:
 
-- Brute: `Attack:6, Attack:2, Attack:0`. The first blow calls the guard, which then strikes as well, and brute dies on turn 7 as the ghost falls.
-- Salt-aware: `SaltSouth:6, South:4, West:4`. It makes no noise, so the guard never comes, and it wins on turn 7.
+- Brute: `Attack:4, Attack:0`. The first blow calls the guard, which then strikes as well, and brute dies on turn 6.
+- Salt-aware: `SaltSouth:4, South:2, West:2`. It makes no noise, so the guard never comes, and it wins on turn 7.
 
-Seed 111 is the first that brute wins and salt-aware does not. Breaking a door on turn 3 brings a ghost into the room. Brute defeats it, takes the relic on turn 15, loses two health to the beast on the way back and is home on turn 21 with two health. Salt-aware lays salt, walks back to the entrance with six health, and waits there until time runs out.
+Seed 104 is the first that brute wins and salt-aware does not. On turn 22 both walk into the relic's room with full health and find a ghost awake there. Brute defeats it for six health, takes the relic on turn 26 and is home on turn 28 with four health. Salt-aware lays salt, walks back to the entrance with six health, and waits there until time runs out.
 
 **Gaps.**
 
-- Traps are not built.
+- No training dungeon has both a ghost and the lamp, so training cannot show rule 13, that ghosts are drawn to light. Any dungeon with both would let the player lure the ghost.
+- No script avoids the trap or leads a monster over it.
 - No script answers the beast or the guard, or uses meat, the potion or the lamp.
 - No script uses a jar, so these games never burn, flood or electrify a room.
 - No script uses noise: none throws metal to draw a ghost away, or goes round a door to keep quiet.
 - Salt-aware gives up the search when a ghost cuts it off before it has the relic.
 - No script lays salt before a ghost arrives, plans a shorter way home, or chooses between walking on and salting. An expert script should do all three.
-- Brute wins 37 to 38% of games here, inside the 20 to 40% the pass marks ask for, but ignoring every monster wins 62 to 65% without knowing any rule. The numbers have not been tuned to change that.
+- Brute wins 37% of games here, inside the 20 to 40% the pass marks ask for, but ignoring every monster wins 58 to 60% without knowing any rule. The numbers have not been tuned to change that.
 - Attacking a sleeping ghost is possible, but no script tries it.
 
 ### Plain terminal play and replay
 
-From the workspace root, with Blood 0.0.30, run `blood run plain -- 0` (replace 0 with any unsigned 64-bit starting number). Enter one command per line: `n`, `e`, `s`, `w` (or the full direction), `t` or `take`, `a` or `attack`, `un`, `ue`, `us`, `uw` (or `use north` and so on) to lay salt across a doorway, `tn`, `te`, `ts`, `tw` (or `throw north` and so on) to throw the metal, `oil`, `water`, `fire`, `lightning` (or `use oil` and so on) to break that jar here, `oil n` (or `throw oil north`) and so on to throw it, `meat`, `potion`, `lamp` (or `use meat` and so on) to set down the meat or lamp here or drink the potion, `meat n` (or `throw meat north`) and so on to throw one, `read`, and `wait`. Moving into a closed door breaks it, and moving into a web tears it. Actions with no effect, such as moving into a wall, still cost a turn. Invalid commands cost nothing. `r` or `replay` displays the initial observation and every post-action observation again, using the same starting number and recorded actions; it does not advance the game. `q` or `quit` ends the session, and EOF ends it after processing any final unterminated command. Replay remains available after a win, death or timeout. The run and replay exist only in memory; there is no save file.
+From the workspace root, with Blood 0.0.30, run `blood run plain -- 0` (replace 0 with any unsigned 64-bit starting number) for a test dungeon, or `blood run plain -- 0 training` for a training one. Enter one command per line: `n`, `e`, `s`, `w` (or the full direction), `t` or `take`, `a` or `attack`, `un`, `ue`, `us`, `uw` (or `use north` and so on) to lay salt across a doorway, `tn`, `te`, `ts`, `tw` (or `throw north` and so on) to throw the metal, `oil`, `water`, `fire`, `lightning` (or `use oil` and so on) to break that jar here, `oil n` (or `throw oil north`) and so on to throw it, `meat`, `potion`, `lamp` (or `use meat` and so on) to set down the meat or lamp here or drink the potion, `meat n` (or `throw meat north`) and so on to throw one, `read`, and `wait`. Moving into a closed door breaks it, moving into a web tears it, and moving through a trapped doorway sets off the trap. Actions with no effect, such as moving into a wall, still cost a turn. Invalid commands cost nothing. `r` or `replay` displays the initial observation and every post-action observation again, using the same starting number, mode and recorded actions, under a heading that names the mode; it does not advance the game. `q` or `quit` ends the session, and EOF ends it after processing any final unterminated command. Replay remains available after a win, death or timeout. The run and replay exist only in memory; there is no save file.
 
 For example, the beginning of seed 0 is:
 
 ```text
-Room east=0 north=0; exits N=false E=false S=true W=false; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false; webs N=false E=false S=false W=false
+Room east=0 north=0; exits N=false E=false S=true W=false; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false; webs N=false E=false S=false W=false; traps N=false E=false S=false W=false
 Here: relic=false salt=false metal=false jar=none meat=false potion=false lamp=false floor=bare burning=false ghosts asleep=0 awake=0 beast=none guard=none
 Health=10 carried=false salt carried=0 metal carried=false jars carried oil=0 water=0 fire=0 lightning=0 meat carried=false potion carried=false lamp carried=false turn=0 outcome=Outcome.Playing
 Visited rooms, as last seen:
-  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false relic=false salt=false metal=false jar=none meat=false potion=false lamp=false floor=bare burning=false ghosts=0 beast=none guard=none
+  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false traps N=false E=false S=false W=false relic=false salt=false metal=false jar=none meat=false potion=false lamp=false floor=bare burning=false ghosts=0 beast=none guard=none
 Commands: n/e/s/w, t (take), a (attack), un/ue/us/uw (use salt on a doorway), tn/te/ts/tw (throw metal), oil/water/fire/lightning (break that jar here; add n/e/s/w to throw it), meat/potion/lamp (set down here, or drink the potion; add n/e/s/w to throw it), read, wait, r (replay), q (quit)
 > wait
-Room east=0 north=0; exits N=false E=false S=true W=false; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false; webs N=false E=false S=false W=false
+Room east=0 north=0; exits N=false E=false S=true W=false; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false; webs N=false E=false S=false W=false; traps N=false E=false S=false W=false
 Here: relic=false salt=false metal=false jar=none meat=false potion=false lamp=false floor=bare burning=false ghosts asleep=0 awake=0 beast=none guard=none
 Health=10 carried=false salt carried=0 metal carried=false jars carried oil=0 water=0 fire=0 lightning=0 meat carried=false potion carried=false lamp carried=false turn=1 outcome=Outcome.Playing
 ```
 
-The room list remembers only observations from visited rooms, updated on a return. It does not reveal the seed, unvisited rooms, or the relic, salt, metal, jars, doors, webs, floors, fires, meat, potion, lamp or monsters before they are seen. A monster listed there may have moved since, and a fire gone out. It does not say what a monster has heard or how long a fire will last. The view covers only this implemented slice, not the later traps or words. It does not implement training or V1.
+The room list remembers only observations from visited rooms, updated on a return. It does not reveal the seed, unvisited rooms, or the relic, salt, metal, jars, doors, webs, trap, floors, fires, meat, potion, lamp or monsters before they are seen. A monster listed there may have moved since, and a fire gone out. It does not say what a monster has heard or how long a fire will last. The view covers only this implemented slice, not the later words. It does not implement training or V1.
 
 ## What we want to find out
 
