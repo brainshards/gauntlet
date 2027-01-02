@@ -1,0 +1,93 @@
+namespace opening
+
+@derive(Copy, Eq, Show)
+struct Result { won: u64, deaths: u64, timeout: u64, turns: u64 }
+
+struct Run { result: Result, actions: Vec<v0.Action>, views: Vec<v0.View> }
+
+// The count is in actual decisions, including Take and other non-moves.
+fn play(seed: u64, opening: u64) -> Run {
+    let state = v0.start(seed, v0.Mode.Test)
+    let views = [v0.observe(state)].to_vec()
+    let actions = Vec.new<v0.Action>()
+    let expert = v0.newcomer()
+    while v0.observe(state).outcome == v0.Outcome.Playing {
+        let action = if actions.len() < opening { v0.expert(mut expert, v0.observe(state)) } else { v0.explore(views) }
+        actions.push(action)
+        state = v0.step(state, action)
+        views.push(v0.observe(state))
+    }
+    let view = v0.observe(state)
+    Run { result: Result { won: v0.score(state), deaths: if view.health == 0 { 1 } else { 0 }, timeout: if view.health > 0 && view.outcome == v0.Outcome.Lost { 1 } else { 0 }, turns: view.turns }, actions, views }
+}
+
+fn add(mut total: Result, r: Result) {
+    total.won = total.won + r.won
+    total.deaths = total.deaths + r.deaths
+    total.timeout = total.timeout + r.timeout
+    total.turns = total.turns + r.turns
+}
+
+test "opening handoff preserves actual history and terminal" {
+    // Replay independently, checking each decision against the appropriate policy.
+    // At zero this also proves parity with routing, including every action and view.
+    for limit in [0u64, 1, 4, 8, 1000] {
+        let run = play(1000, limit)
+        let state = v0.start(1000, v0.Mode.Test)
+        let history = [v0.observe(state)].to_vec()
+        let expert = v0.newcomer()
+        for i in 0..run.actions.len() {
+            assert v0.observe(state).outcome == v0.Outcome.Playing
+            let expected = if i < limit { v0.expert(mut expert, v0.observe(state)) } else { v0.explore(history) }
+            assert run.actions[i] == expected
+            state = v0.step(state, expected)
+            history.push(v0.observe(state))
+            assert run.views[i + 1] == v0.observe(state)
+        }
+        assert v0.observe(state).outcome != v0.Outcome.Playing
+        assert run.actions.len() == v0.observe(state).turns
+        assert run.result.won == v0.score(state)
+        if limit == 1000 { assert run.actions.len() < limit }
+    }
+    // Worked paired example: the expert's salt and movements alter what routing
+    // sees at the handoff; starting a new game or counting only moves changes it.
+    let eight = play(1000, 8)
+    let expected = [v0.Action.North, v0.Action.Take, v0.Action.SaltSouth, v0.Action.South,
+        v0.Action.East, v0.Action.East, v0.Action.North, v0.Action.North,
+        v0.Action.Take, v0.Action.North, v0.Action.South, v0.Action.East, v0.Action.East]
+    assert eight.actions.len() == 13
+    for i in 0..13 { assert eight.actions[i] == expected[i] }
+    assert eight.result.won == 0 && eight.result.deaths == 1 && eight.result.turns == 13
+    let baseline = play(1000, 0)
+    assert baseline.result.won == 1 && baseline.result.turns == 18
+}
+
+// Opt-in only: this invokes the expert thousands of times.
+pub fn main() {
+    let totals: [Result; 5] = [Result { won: 0, deaths: 0, timeout: 0, turns: 0 }; 5]
+    let gains: [u64; 4] = [0; 4]
+    let losses: [u64; 4] = [0; 4]
+    let new_eight: u64 = 0
+    let traced = false
+    for seed in 1000..2000 {
+        let baseline = play(seed, 0)
+        let one = play(seed, 1)
+        let four = play(seed, 4)
+        let eight = play(seed, 8)
+        let full = play(seed, 1000)
+        let results = [baseline.result, one.result, four.result, eight.result, full.result]
+        for i in 0..5 { add(mut totals[i], results[i]) }
+        for i in 0..4 {
+            if results[i + 1].won == 1 && baseline.result.won == 0 { gains[i] = gains[i] + 1 }
+            if results[i + 1].won == 0 && baseline.result.won == 1 { losses[i] = losses[i] + 1 }
+        }
+        if baseline.result.won == 0 && eight.result.won == 1 && one.result.won == 0 { new_eight = new_eight + 1 }
+        if !traced && baseline.result.won != eight.result.won {
+            dbg(seed); dbg(baseline.result); dbg(baseline.actions); dbg(eight.result); dbg(eight.actions)
+            traced = true
+        }
+    }
+    for i in 0..5 { dbg(totals[i]) }
+    for i in 0..4 { dbg(gains[i]); dbg(losses[i]) }
+    let _ = dbg(new_eight)
+}
