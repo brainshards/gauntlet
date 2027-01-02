@@ -1,0 +1,5 @@
+Package {
+    name: "v0"
+    version: "0.0.0"
+    caps: []
+}
