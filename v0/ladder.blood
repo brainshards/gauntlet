@@ -1,0 +1,226 @@
+namespace v0
+
+// Development ladder; the frozen baseline remains in imitation.blood.
+priv const LADDER_DEMOS: u64 = 64
+priv const LADDER_MORE_DEMOS: u64 = 128
+priv const LADDER_OWN_START: u64 = 128
+priv const LADDER_OWN_END: u64 = 136
+priv const LADDER_AGREEMENT_START: u64 = 600
+priv const LADDER_AGREEMENT_END: u64 = 616
+priv const LADDER_TEST_START: u64 = 1000
+priv const LADDER_TEST_END: u64 = 2000
+@derive(Copy)
+priv struct LadderExample { x: [f64; 44], action: u64 }
+priv struct LadderNet { linear: [f64; 2244], hidden: [f64; 352], output: [f64; 408], width: u64, layered: bool }
+
+fn ladder_inputs(h: [View], rich: bool) -> [f64; 44] {
+    let x: [f64; 44] = [0.0; 44]
+    let base = inputs(h)
+    for i in 0..28 { x[i] = base[i] }
+    if rich {
+        let v = h[h.len() - 1]
+        x[28] = bit(v.jar_here == .Some(Jar.Oil)); x[29] = bit(v.jar_here == .Some(Jar.Water))
+        x[30] = bit(v.jar_here == .Some(Jar.Fire)); x[31] = bit(v.jar_here == .Some(Jar.Lightning))
+        for d in 0..4 {
+            x[32 + d] = bit(has_exit(v.doors, d)); x[36 + d] = bit(has_exit(v.webs, d)); x[40 + d] = bit(has_exit(v.traps, d))
+        }
+    }
+    x
+}
+
+@overflow(wrap)
+fn ladder_initial(rich: bool, layered: bool) -> LadderNet {
+    let n = LadderNet { linear: [0.0; 2244], hidden: [0.0; 352], output: [0.0; 408], width: if rich { 44 } else { 28 }, layered }
+    let r: u64 = 12345
+    if layered {
+        for i in 0..8 * n.width { r = r * 6364136223846793005 + 1442695040888963407; n.hidden[i] = ((r >> 32) % 2001).to_f64() / 100000.0 - 0.01 }
+        for i in 0..408 { r = r * 6364136223846793005 + 1442695040888963407; n.output[i] = ((r >> 32) % 2001).to_f64() / 100000.0 - 0.01 }
+    } else {
+        for i in 0..51 * n.width { r = r * 6364136223846793005 + 1442695040888963407; n.linear[i] = ((r >> 32) % 2001).to_f64() / 100000.0 - 0.01 }
+    }
+    n
+}
+fn ladder_hidden(n: LadderNet, x: [f64; 44]) -> [f64; 8] {
+    let h: [f64; 8] = [0.0; 8]
+    for j in 0..8 {
+        for i in 0..n.width { h[j] = h[j] + n.hidden[j * n.width + i] * x[i] }
+        if h[j] < 0.0 { h[j] = 0.0 }
+    }
+    h
+}
+fn ladder_scores(n: LadderNet, x: [f64; 44]) -> [f64; 51] {
+    let s: [f64; 51] = [0.0; 51]
+    if n.layered {
+        let h = ladder_hidden(n, x)
+        for a in 0..51 { for j in 0..8 { s[a] = s[a] + n.output[a * 8 + j] * h[j] } }
+    } else {
+        for a in 0..51 { for i in 0..n.width { s[a] = s[a] + n.linear[a * n.width + i] * x[i] } }
+    }
+    s
+}
+fn ladder_select(n: LadderNet, h: [View]) -> Action {
+    let s = ladder_scores(n, ladder_inputs(h, n.width == 44))
+    let best = 0
+    for a in 1..51 { if s[a] > s[best] { best = a } }
+    choices()[best]
+}
+fn ladder_update(mut n: LadderNet, e: LadderExample) {
+    let s = ladder_scores(n, e.x)
+    if n.layered {
+        let h = ladder_hidden(n, e.x)
+        let grad: [f64; 8] = [0.0; 8]
+        for a in 0..51 {
+            let delta = s[a] - bit(a == e.action)
+            for j in 0..8 { grad[j] = grad[j] + delta * n.output[a * 8 + j]; n.output[a * 8 + j] = n.output[a * 8 + j] - 0.01 * delta * h[j] }
+        }
+        for j in 0..8 { if h[j] > 0.0 { for i in 0..n.width { n.hidden[j * n.width + i] = n.hidden[j * n.width + i] - 0.01 * grad[j] * e.x[i] } } }
+    } else {
+        for a in 0..51 {
+            let delta = s[a] - bit(a == e.action)
+            for i in 0..n.width { n.linear[a * n.width + i] = n.linear[a * n.width + i] - 0.01 * delta * e.x[i] }
+        }
+    }
+}
+fn ladder_label(a: Action) -> u64 {
+    let cs = choices()
+    for i in 0..51 { if cs[i] == a { return i } }
+    51
+}
+fn ladder_examples(end: u64, rich: bool) -> Vec<LadderExample> {
+    let data = Vec.new<LadderExample>()
+    for seed in 0..end {
+        let s = start(seed, Mode.Training)
+        let h = [observe(s)].to_vec()
+        let e = newcomer()
+        while observe(s).outcome == Outcome.Playing {
+            let a = expert(mut e, observe(s))
+            let label = ladder_label(a)
+            assert label < 51
+            data.push(LadderExample { x: ladder_inputs(h, rich), action: label })
+            s = step(s, a); h.push(observe(s))
+        }
+    }
+    data
+}
+fn ladder_fit(data: [LadderExample], rich: bool, layered: bool) -> LadderNet {
+    let n = ladder_initial(rich, layered)
+    for _ in 0..3 { for e in data { ladder_update(mut n, e) } }
+    n
+}
+// Supply the expert with what really happened, and discard an interrupted plan.
+fn ladder_follow(mut e: Expert, advised: Action, actual: Action) {
+    if advised != actual { e.plan = Vec.new<Action>(); e.done = 0 }
+    e.last = actual
+}
+fn ladder_train(rung: u64) -> LadderNet {
+    let rich = rung == 3
+    let data = ladder_examples(if rung == 1 { LADDER_MORE_DEMOS } else { LADDER_DEMOS }, rich)
+    if rung == 4 {
+        let first = ladder_fit(data, false, false)
+        for seed in LADDER_OWN_START..LADDER_OWN_END {
+            let s = start(seed, Mode.Training)
+            let h = [observe(s)].to_vec()
+            let e = newcomer()
+            while observe(s).outcome == Outcome.Playing {
+                let actual = ladder_select(first, h)
+                let advised = expert(mut e, observe(s))
+                let label = ladder_label(advised)
+                assert label < 51
+                data.push(LadderExample { x: ladder_inputs(h, false), action: label })
+                ladder_follow(mut e, advised, actual)
+                s = step(s, actual); h.push(observe(s))
+            }
+        }
+    }
+    ladder_fit(data, rich, rung == 2)
+}
+@derive(Copy, Show)
+priv struct Agreement { correct: u64, total: u64 }
+fn ladder_agreement(n: LadderNet, own: bool) -> Agreement {
+    let result = Agreement { correct: 0, total: 0 }
+    for seed in LADDER_AGREEMENT_START..LADDER_AGREEMENT_END {
+        let s = start(seed, Mode.Training)
+        let h = [observe(s)].to_vec()
+        let e = newcomer()
+        while observe(s).outcome == Outcome.Playing {
+            let prediction = ladder_select(n, h)
+            let advised = expert(mut e, observe(s))
+            if prediction == advised { result.correct = result.correct + 1 }
+            result.total = result.total + 1
+            let actual = if own { prediction } else { advised }
+            ladder_follow(mut e, advised, actual)
+            s = step(s, actual); h.push(observe(s))
+        }
+    }
+    result
+}
+fn ladder_play(seed: u64, n: LadderNet) -> Result {
+    let s = start(seed, Mode.Test)
+    let h = [observe(s)].to_vec()
+    while observe(s).outcome == Outcome.Playing { let a = ladder_select(n, h); s = step(s, a); h.push(observe(s)) }
+    let v = observe(s)
+    Result { won: score(s), deaths: if v.health == 0 { 1 } else { 0 }, timeout: if v.health > 0 && v.outcome == Outcome.Lost { 1 } else { 0 }, turns: v.turns }
+}
+fn ladder_measure(rung: u64) {
+    let n = ladder_train(rung)
+    dbg(rung)
+    dbg(ladder_agreement(n, false)); dbg(ladder_agreement(n, true))
+    let total = Result { won: 0, deaths: 0, timeout: 0, turns: 0 }
+    let ig = Result { won: 0, deaths: 0, timeout: 0, turns: 0 }
+    let br = Result { won: 0, deaths: 0, timeout: 0, turns: 0 }
+    let paired: [u64; 4] = [0; 4]
+    for seed in LADDER_TEST_START..LADDER_TEST_END {
+        let a = ladder_play(seed, n)
+        let b = from_frames(play(seed, Mode.Test, Script.Ignore))
+        let c = from_frames(play(seed, Mode.Test, Script.Brute))
+        add(mut total, a); add(mut ig, b); add(mut br, c)
+        if a.won == 1 && b.won == 0 { paired[0] = paired[0] + 1 }
+        if a.won == 0 && b.won == 1 { paired[1] = paired[1] + 1 }
+        if a.won == 1 && c.won == 0 { paired[2] = paired[2] + 1 }
+        if a.won == 0 && c.won == 1 { paired[3] = paired[3] + 1 }
+    }
+    dbg(total); dbg(ig); dbg(br)
+    for i in 0..4 { dbg(paired[i]) }
+}
+
+test "ladder reproducibility observation isolation and splits" {
+    let a = ladder_train(0); let b = ladder_train(0)
+    assert a.linear == b.linear
+    let old = train(demonstrations())
+    for i in 0..1428 { assert a.linear[i] == old.w[i] }
+    let matched = false
+    for seed in 0..64 {
+        let s = start(seed, Mode.Training); let t = start(seed, Mode.Test)
+        if observe(s) == observe(t) {
+            assert s != t
+            for rung in 0..4 {
+                let n = ladder_initial(rung == 3, rung == 2)
+                assert ladder_inputs([observe(s)], rung == 3) == ladder_inputs([observe(t)], rung == 3)
+                assert ladder_select(n, [observe(s)]) == ladder_select(n, [observe(t)])
+            }
+            matched = true
+        }
+    }
+    assert matched
+    for rung in 1..5 {
+        let x = ladder_train(rung); let y = ladder_train(rung)
+        assert x.linear == y.linear && x.hidden == y.hidden && x.output == y.output
+    }
+    let v = observe(start(0, Mode.Training))
+    v.jar_here = .Some(Jar.Fire)
+    v.doors = Exits { north: true, east: false, south: false, west: false }
+    v.webs = Exits { north: false, east: true, south: false, west: false }
+    v.traps = Exits { north: false, east: false, south: true, west: false }
+    let features = ladder_inputs([v], true)
+    assert features[28] == 0.0 && features[29] == 0.0 && features[30] == 1.0 && features[31] == 0.0
+    assert features[32] == 1.0 && features[33] == 0.0 && features[37] == 1.0 && features[42] == 1.0
+    assert LADDER_DEMOS <= LADDER_MORE_DEMOS && LADDER_MORE_DEMOS <= LADDER_OWN_START
+    assert LADDER_OWN_END <= LADDER_AGREEMENT_START && LADDER_AGREEMENT_END <= LADDER_TEST_START
+    assert LADDER_TEST_END <= first_test()
+}
+test "ladder experiment" { for rung in 0..5 { ladder_measure(rung) } }
+test "ladder train zero" { let n = ladder_train(0); let _ = dbg(n.linear[0]) }
+test "ladder train one" { let n = ladder_train(1); let _ = dbg(n.linear[0]) }
+test "ladder train two" { let n = ladder_train(2); let _ = dbg(n.output[0]) }
+test "ladder train three" { let n = ladder_train(3); let _ = dbg(n.linear[0]) }
+test "ladder train four" { let n = ladder_train(4); let _ = dbg(n.linear[0]) }
