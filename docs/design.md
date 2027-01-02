@@ -111,21 +111,23 @@ The `v0` package starts step 1 of the order of work. It is separate from the dis
 
 A monster that is awake but has heard no noise, which only taking the relic can bring about, stays where it is until it hears one or, for a ghost, sees the lamp. It still strikes an adventurer who is with it. Monsters never know where the adventurer is, but a ghost that sees a carried lamp follows it.
 
-There is no chance in any of this. Three strength, two damage and ten health are carried over from the earlier experiments. The counts, the placement, the rules for doors, webs, the trap, throwing, jars, fire, noise, meat, the potion, light, the beast and the guard, and the ignore, brute and salt-aware scripts below were written down before any game was measured with them and were not changed afterwards. The expert came later and was tuned, on seeds below 2000 only; no number in the game was changed for it.
+There is no chance in any of this. Three strength, two damage and ten health are carried over from the earlier experiments. The counts, the placement, the rules for doors, webs, the trap, throwing, jars, fire, noise, meat, the potion, light, the beast and the guard, and the ignore, brute and salt-aware scripts below were written down before any game was measured with them and were not changed afterwards. The expert came later, was replaced once, and was tuned on seeds below 2000 only; no number in the game was changed for it.
 
 **What a player sees.** The current room only: its exits, which of its doorways are salted or have a closed door, a web or a trap, whether the relic, salt or metal is there, which jar is there, whether the meat, potion or lamp is there, whether its floor is bare, oiled or wet, whether it is burning, how many sleeping and awake ghosts are there, whether the beast is there and is asleep, awake or eating, whether the guard is there and is asleep or awake, and its place counted in rooms east and north of the entrance, plus whether the relic is carried, how much salt is carried, whether the metal is carried, how many jars of each kind are carried, whether the meat, potion and lamp are carried, health, turns and the outcome. A monster's remaining strength, the noise it is heading for, how long a beast will go on eating and how long a fire will last are not shown. A room lit on a bare floor has burnt out by the time it is next seen, so only the harm and the missing doors and webs show it burned. The place lets a player recognise a room it has visited, and it could be worked out from the player's own moves. The starting number, the mode, the contents of other rooms, the other rooms themselves and the position inside the five-by-five grid are not shown.
 
-**The scripts.** Each script's only input is the list of views so far; it is never given the starting number or the referee's state. The first three share one exploring script:
+**The scripts.** Each script's only input is the views so far, and for the expert also what it did itself; none is ever given the starting number or the referee's state. The first three share one exploring script:
 
 - **Ignore** is the exploring script alone. It takes the relic when it sees it, and takes salt when it sees it and carries fewer than three portions, which keeps a slot for the relic. Otherwise it enters the first unvisited room in the order north, east, south, west, and when there is none goes back the way it first entered the room. With the relic it goes back that way to the entrance, which is not always the shortest way. It pays no attention to ghosts, and breaks any door, tears any web and sets off any trap in its way by walking on.
 - **Brute** attacks whenever an awake ghost is in the room, and otherwise explores.
 - **Salt-aware** acts only when an awake ghost is in the room. If the doorway on its way home is unsalted and it has salt, it salts that doorway; once the doorway is salted, it walks through, leaving the ghost behind. With no salt it attacks. Otherwise it explores.
-- **Expert** plans with the rules. From the views so far it rebuilds a map, where each monster was last seen and how many are still unseen. It prices every way through the rooms it knows in health first and turns second: an awake monster beside it strikes, the trap costs two, a web costs a turn, and breaking a door calls whatever is near enough to hear. It acts in this order:
+- **Expert** knows every rule. From its views and its own actions it keeps a dungeon as it believes it to be: a map, where each thing lies, where each monster should be by now and which noise it is following. Each new view corrects that belief. It acts in this order:
   1. Visit every room it can reach unharmed without waking anything, and take the potion if it can be reached the same way.
   2. If jars it can safely reach would save health, throw water then lightning, or oil then fire, from next door into the room whose sleepers would cost it most. This kills them in silence. After fire it waits for the flames to die.
-  3. Take the cheapest way to the relic and then the cheapest way home, through a door or over the trap only when that costs least. It drinks the potion when the next step could kill it, or at four health or less when nothing is striking.
+  3. Play out ways to the relic and home, or to a new room, by the game's own rules in the dungeon it believes in. It starts from the cheapest way, then tries adding one action at each stop: lay salt, throw metal, set down or throw the meat or the lamp, throw the potion, break or throw any jar, attack, or wait. It keeps the one that leaves most health and looks for another to add, up to three. It counts on drinking the potion when the next step would kill it, or at four health or less when nothing would strike. An item need not be carried yet if it can be fetched unharmed.
 
-  It lays salt only to free a slot, and makes no use of metal, meat or the lamp.
+  It follows the plan for as long as each view is the one it expected, and otherwise plans again. It is not a perfect player: it adds actions one at a time, uses each kind of thing once in a plan, and only guesses at the harm from monsters it has not met.
+
+  Its use of the rules wins games. In seeds 0–299 there are games it wins and would lose if one use of salt, metal, meat, the lamp or a thrown potion were wasted and its other moves kept. The tests check this for each of the five.
 
 The rest of this paragraph is about ignore, brute and salt-aware. None takes notice of the beast or the guard: all three walk on past them, and brute answers only ghosts, so that brute and salt-aware still differ in one thing. None picks up or uses the metal, a jar, the meat, the potion or the lamp, or reads, or listens for what its own noise will do. None attacks a sleeping ghost, and brute carries salt it never uses. So on one starting number all three make the same moves until the first turn that begins beside an awake ghost, and brute and salt-aware differ only in how they answer it. Ignore is there to show what walking on without either answer is worth.
 
@@ -170,11 +172,11 @@ Outside the shared build host, leave out `yard slot run --`. The tests check eve
 | 0–999 | ignore | 584 (58.4%) | 416 | 0 | 3.378 | 11.938 |
 | 0–999 | brute | 369 (36.9%) | 631 | 0 | 2.412 | 11.348 |
 | 0–999 | salt-aware | 441 (44.1%) | 526 | 33 | 2.784 | 20.849 |
-| 0–999 | expert | 951 (95.1%) | 49 | 0 | 7.176 | 23.749 |
+| 0–999 | expert | 967 (96.7%) | 33 | 0 | 8.076 | 25.253 |
 | 1000–1999 | ignore | 599 (59.9%) | 401 | 0 | 3.348 | 11.898 |
 | 1000–1999 | brute | 371 (37.1%) | 629 | 0 | 2.234 | 11.428 |
 | 1000–1999 | salt-aware | 445 (44.5%) | 514 | 41 | 2.698 | 23.138 |
-| 1000–1999 | expert | 951 (95.1%) | 49 | 0 | 7.076 | 24.426 |
+| 1000–1999 | expert | 965 (96.5%) | 35 | 0 | 7.986 | 25.592 |
 
 Brute and salt-aware on the same starting numbers:
 
@@ -183,7 +185,7 @@ Brute and salt-aware on the same starting numbers:
 | 0–999 | 358 | 83 | 11 | 548 | 7.2 points |
 | 1000–1999 | 362 | 83 | 9 | 546 | 7.4 points |
 
-Between the two sets, the win rate differs by 1.5 points for ignore, 0.2 for brute, 0.4 for salt-aware and nothing for the expert, and salt-aware's lead over brute by 0.2.
+Between the two sets, the win rate differs by 1.5 points for ignore, 0.2 for brute, 0.4 for salt-aware and 0.2 for the expert, and salt-aware's lead over brute by 0.2.
 
 Each set has 1,000 distinct layouts. The two sets share one, so there are 1,999 in all. Two layouts count as the same when their rooms, exits and relic match as seen from the entrance, wherever they sit in the grid; monsters, salt, doors, webs and the other items are not compared. Replaying each game's starting number and actions gives the same state, view and score after every turn.
 
@@ -207,11 +209,11 @@ Seed 104 is the first that brute wins and salt-aware does not. On turn 22 both w
 **Gaps.**
 
 - No training dungeon has both a ghost and the lamp, so training cannot show rule 13, that ghosts are drawn to light. Any dungeon with both would let the player lure the ghost.
-- No script leads a monster over the trap, feeds the beast, throws metal to draw a monster away, or uses the lamp. The expert wins without them, so its score does not show that those rules matter.
+- The expert has no plan aimed at leading a monster over the trap or onto oil. It does either only when playing out a way home shows that it saves health.
+- An earlier expert used no metal, meat or lamp and laid salt only to free a slot, and still won 95.1% of each set here. Those rules save health and win a few more games, but most dungeons can be won without them.
 - Salt-aware gives up the search when a ghost cuts it off before it has the relic.
-- No script lays salt ahead of a ghost to keep it out.
 - Brute wins 37% of games here, inside the 20 to 40% the pass marks ask for, but ignoring every monster wins 58 to 60% without knowing any rule. The numbers have not been tuned to change that.
-- Attacking a sleeping ghost is possible, but no script tries it.
+- Attacking a sleeping ghost is possible. Only the expert weighs it up.
 
 ### Plain terminal play and replay
 
@@ -338,23 +340,36 @@ All play the same unseen test dungeons. Target PC: a graphics card with 8 GB of 
 
 **The dungeon meets every testbed mark that applies to step 1, so by these marks it is fit for training.** The mark on blanked clues waits for V1, and nothing was trained.
 
-The expert was tuned only on seeds below 2000. The rules, numbers and scripts were then frozen in a commit, and seeds **10000–10999** and **11000–11999**, which nothing had measured before, were run once in test dungeons. Nothing was changed after seeing them. Both scripts are given only the views so far. Health and turns are means over all 1,000 games, with health 0 on death.
+This is the second check. The first used an expert that made no use of metal, meat or the lamp and laid salt only to free a slot, so it did not know every rule. That one won 95.4 and 94.7% on seeds 10000–10999 and 11000–11999. Those seeds had then been seen, so they could not judge its replacement.
+
+The new expert was tuned only on seeds below 2000. The dungeon, its numbers and the brute-force script stayed as they were. Everything was frozen in a commit that named the new sets, **14000–14999** and **15000–15999**, which nothing had used before. They were then run once in test dungeons, and nothing was changed after seeing them. Both scripts are given only views and their own past actions. Health and turns are means over all 1,000 games, with health 0 on death.
 
 | Set | Script | Wins | Deaths | Timeouts | Mean final health | Mean turns |
 |---|---|---:|---:|---:|---:|---:|
-| 10000–10999 | expert | 954 (95.4%) | 46 | 0 | 7.242 | 24.103 |
-| 11000–11999 | expert | 947 (94.7%) | 53 | 0 | 7.098 | 24.314 |
-| Difference | expert | 0.7 points | 7 | 0 | 0.144 | 0.211 |
-| 10000–10999 | brute | 378 (37.8%) | 622 | 0 | 2.390 | 11.471 |
-| 11000–11999 | brute | 347 (34.7%) | 653 | 0 | 2.224 | 11.621 |
-| Difference | brute | 3.1 points | 31 | 0 | 0.166 | 0.150 |
+| 14000–14999 | expert | 969 (96.9%) | 31 | 0 | 7.926 | 24.835 |
+| 15000–15999 | expert | 961 (96.1%) | 39 | 0 | 7.982 | 24.758 |
+| Difference | expert | 0.8 points | 8 | 0 | 0.056 | 0.077 |
+| 14000–14999 | brute | 377 (37.7%) | 623 | 0 | 2.370 | 11.746 |
+| 15000–15999 | brute | 357 (35.7%) | 643 | 0 | 2.398 | 11.431 |
+| Difference | brute | 2.0 points | 20 | 0 | 0.028 | 0.315 |
 
 | Mark | Result | |
 |---|---|---|
-| Expert does at least 85% of jobs | 95.4 and 94.7% | Pass |
-| Brute does 20 to 40% of jobs | 37.8 and 34.7% | Pass |
-| Expert's two scores within 5 points | 0.7 | Pass |
-| Brute's two scores within 5 points | 3.1 | Pass |
+| Expert does at least 85% of jobs | 96.9 and 96.1% | Pass |
+| Brute does 20 to 40% of jobs | 37.7 and 35.7% | Pass |
+| Expert's two scores within 5 points | 0.8 | Pass |
+| Brute's two scores within 5 points | 2.0 | Pass |
+
+The same frozen scripts were run on the first check's seeds in the same go. These are not fresh, so they do not decide anything, but every mark passes on them too:
+
+| Set, already seen | Script | Wins | Deaths | Timeouts | Mean final health | Mean turns |
+|---|---|---:|---:|---:|---:|---:|
+| 10000–10999 | expert | 978 (97.8%) | 22 | 0 | 8.126 | 25.607 |
+| 11000–11999 | expert | 963 (96.3%) | 37 | 0 | 7.970 | 25.718 |
+| Difference | expert | 1.5 points | 15 | 0 | 0.156 | 0.111 |
+| 10000–10999 | brute | 378 (37.8%) | 622 | 0 | 2.390 | 11.471 |
+| 11000–11999 | brute | 347 (34.7%) | 653 | 0 | 2.224 | 11.621 |
+| Difference | brute | 3.1 points | 31 | 0 | 0.166 | 0.150 |
 
 To check these figures, run from the workspace root:
 
@@ -362,7 +377,7 @@ To check these figures, run from the workspace root:
 yard slot run -- blood test v0/lib.blood -k "v0 pass marks"
 ```
 
-These seeds have now been seen, so a later check must use others.
+All of these seeds have now been seen, so a later check must use others.
 
 **A warning for V0.** Brute is a low floor. On the development seeds the ignore script, which uses no rule, beats it by 21.5 and 22.8 points, so a network could pass the first V0 mark above just by walking on past monsters. Its score should be read against ignore's as well.
 

@@ -1585,8 +1585,9 @@ test "v0 the expert wins games by salt, metal, meat, the lamp and a thrown potio
     for games in won_by { assert games > 0 }
 }
 
-// The figures under Pass marks in docs/design.md, for the two players the marks name. The
-// scripts were frozen before these seeds were first run: do not tune anything on them.
+// The figures under Pass marks in docs/design.md, for the two players the marks name. This
+// expert was frozen before it was first run on any of these seeds. Those from 10000 to 11999
+// had been seen with an earlier one. Do not tune anything on them.
 @derive(Copy, Eq, Show)
 priv struct Marks { brute: Tally, expert: Tally }
 
@@ -1598,6 +1599,30 @@ fn marks(first: u64) -> Marks {
         record(mut m.expert, play_checked(seed, Script.Expert))
     }
     m
+}
+
+test "v0 pass marks on judging seeds 14000 to 14999" {
+    assert marks(14000) == Marks {
+        brute: Tally { won: 377, lost: 623, timed_out: 0, health: 2370, turns: 11746 },
+        expert: Tally { won: 969, lost: 31, timed_out: 0, health: 7926, turns: 24835 } }
+}
+
+test "v0 pass marks on judging seeds 15000 to 15999" {
+    assert marks(15000) == Marks {
+        brute: Tally { won: 357, lost: 643, timed_out: 0, health: 2398, turns: 11431 },
+        expert: Tally { won: 961, lost: 39, timed_out: 0, health: 7982, turns: 24758 } }
+}
+
+test "v0 pass marks on already seen seeds 10000 to 10999" {
+    assert marks(10000) == Marks {
+        brute: Tally { won: 378, lost: 622, timed_out: 0, health: 2390, turns: 11471 },
+        expert: Tally { won: 978, lost: 22, timed_out: 0, health: 8126, turns: 25607 } }
+}
+
+test "v0 pass marks on already seen seeds 11000 to 11999" {
+    assert marks(11000) == Marks {
+        brute: Tally { won: 347, lost: 653, timed_out: 0, health: 2224, turns: 11621 },
+        expert: Tally { won: 963, lost: 37, timed_out: 0, health: 7970, turns: 25718 } }
 }
 
 // Entrance at the west end of a corridor, relic one room east of it, metal at the far
