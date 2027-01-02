@@ -1,8 +1,14 @@
 /// V0 of the game, first slice: fetch the relic from a ten-room grid and bring it
-/// home past ghosts that follow noise, with a little salt to stop them and metal to
-/// throw. No words yet. State and frames belong to the referee; a player
+/// home past ghosts that follow noise, with a little salt to stop them, metal to throw,
+/// and jars of oil, water, fire and lightning to break. No words yet. State and frames belong to the referee; a player
 /// receives only Views.
 namespace v0
+
+/// A jar breaks where it is used or lands, and is spent.
+@derive(Copy, Eq, Show)
+pub enum Jar { Oil, Water, Fire, Lightning }
+@derive(Copy, Eq, Show)
+pub enum Side { North, East, South, West }
 
 @derive(Copy, Eq, Show)
 pub enum Action {
@@ -11,6 +17,10 @@ pub enum Action {
     SaltNorth, SaltEast, SaltSouth, SaltWest,
     /// Throw the metal through that doorway of the current room.
     ThrowNorth, ThrowEast, ThrowSouth, ThrowWest,
+    /// Break a jar in the current room.
+    UseJar { jar: Jar },
+    /// Break a jar in the next room, or in this one if a wall or closed door stops it.
+    ThrowJar { jar: Jar, side: Side },
 }
 @derive(Copy, Eq, Show)
 pub enum Outcome { Playing, Won, Lost }
@@ -19,7 +29,19 @@ pub enum Outcome { Playing, Won, Lost }
 pub struct Exits { pub north: bool, pub east: bool, pub south: bool, pub west: bool }
 
 @derive(Copy, Eq, Show)
-priv struct Room { x: i64, y: i64, exits: Exits, salted: Exits, doors: Exits, salt: bool }
+pub enum Floor { Bare, Oil, Water }
+
+/// How many of each jar are carried.
+@derive(Copy, Eq, Show)
+pub struct Jars { pub oil: u64, pub water: u64, pub fire: u64, pub lightning: u64 }
+
+// `fire` is how many more turns the room burns. A burning room's floor is never Water,
+// and no doorway of a burning room has a door or web.
+@derive(Copy, Eq, Show)
+priv struct Room {
+    x: i64, y: i64, exits: Exits, salted: Exits, doors: Exits, webs: Exits, salt: bool,
+    jar: Option<Jar>, floor: Floor, fire: u64,
+}
 
 // A ghost with no strength left is gone. `heard` is the room of the last noise it heard.
 @derive(Copy, Eq, Show)
@@ -32,18 +54,21 @@ pub struct State {
     priv carried: bool, priv salt: u64,
     /// The room the metal lies in, or none while it is carried.
     priv metal: Option<u64>,
+    priv jars: Jars,
     priv outcome: Outcome,
 }
 
 /// What a player sees. `east` and `north` count rooms from the entrance, which a
 /// player could work out from its own moves; they name a room without saying
-/// anything about the rooms not yet seen. `doors` are the exits with a closed door.
+/// anything about the rooms not yet seen. `doors` are the exits with a closed door and
+/// `webs` those with a web.
 @derive(Copy, Eq, Show)
 pub struct View {
-    pub east: i64, pub north: i64, pub exits: Exits, pub salted: Exits, pub doors: Exits,
-    pub relic_here: bool, pub salt_here: bool, pub metal_here: bool,
+    pub east: i64, pub north: i64, pub exits: Exits, pub salted: Exits, pub doors: Exits, pub webs: Exits,
+    pub relic_here: bool, pub salt_here: bool, pub metal_here: bool, pub jar_here: Option<Jar>,
+    pub floor: Floor, pub burning: bool,
     pub ghosts_asleep: u64, pub ghosts_awake: u64,
-    pub relic_carried: bool, pub salt_carried: u64, pub metal_carried: bool,
+    pub relic_carried: bool, pub salt_carried: u64, pub metal_carried: bool, pub jars_carried: Jars,
     pub health: u64, pub turns: u64, pub outcome: Outcome,
 }
 
@@ -107,11 +132,12 @@ fn place(mut rng: Rng, mut taken: [bool; 10]) -> u64 {
 
 /// Grow ten joined rooms inside a five-by-five grid, then open about a quarter of
 /// the remaining walls between neighbours so that some dungeons have loops. Relic,
-/// salt, ghosts, metal and doors are placed last, in that order.
+/// salt, ghosts, metal, doors, web and jars are placed last, in that order.
 pub fn start(seed: u64) -> State {
     let rng = Rng { state: seed }
     let closed = Exits { north: false, east: false, south: false, west: false }
-    let rooms: [Room; 10] = [Room { x: 0, y: 0, exits: closed, salted: closed, doors: closed, salt: false }; 10]
+    let rooms: [Room; 10] = [Room { x: 0, y: 0, exits: closed, salted: closed, doors: closed, webs: closed,
+        salt: false, jar: .None, floor: Floor.Bare, fire: 0 }; 10]
     rooms[0].x = draw(mut rng, 5).to_i64()
     rooms[0].y = draw(mut rng, 5).to_i64()
     for count in 1..10 {
@@ -145,6 +171,7 @@ pub fn start(seed: u64) -> State {
     let taken: [bool; 10] = [false; 10]
     taken[entrance] = true
     let haunted = taken
+    let stocked = taken
     taken[relic] = true
     for _ in 0..4 { rooms[place(mut rng, mut taken)].salt = true }
     let ghosts: [Ghost; 2] = [Ghost { room: 0, strength: 3, awake: false, heard: .None }; 2]
@@ -162,8 +189,17 @@ pub fn start(seed: u64) -> State {
         mark(mut rooms[room].doors, d)
         mark(mut rooms[beyond(rooms, room, d)].doors, (d + 2) % 4)
     }
+    let third = draw(mut rng, doorways.len())
+    while third == first || third == second { third = draw(mut rng, doorways.len()) }
+    let (room, d) = doorways[third]
+    mark(mut rooms[room].webs, d)
+    mark(mut rooms[beyond(rooms, room, d)].webs, (d + 2) % 4)
+    for jar in [Jar.Oil, Jar.Oil, Jar.Water, Jar.Fire, Jar.Lightning] {
+        rooms[place(mut rng, mut stocked)].jar = .Some(jar)
+    }
     State { rooms, entrance, relic, ghosts, room: entrance, health: 10, turns: 0,
-        carried: false, salt: 0, metal: .Some(metal), outcome: Outcome.Playing }
+        carried: false, salt: 0, metal: .Some(metal),
+        jars: Jars { oil: 0, water: 0, fire: 0, lightning: 0 }, outcome: Outcome.Playing }
 }
 
 pub fn observe(s: State) -> View {
@@ -176,10 +212,11 @@ pub fn observe(s: State) -> View {
             if ghost.awake { awake = awake + 1 } else { asleep = asleep + 1 }
         }
     }
-    View { east: here.x - home.x, north: here.y - home.y, exits: here.exits, salted: here.salted, doors: here.doors,
+    View { east: here.x - home.x, north: here.y - home.y, exits: here.exits, salted: here.salted, doors: here.doors, webs: here.webs,
         relic_here: s.room == s.relic && !s.carried, salt_here: here.salt, metal_here: s.metal == .Some(s.room),
+        jar_here: here.jar, floor: here.floor, burning: here.fire > 0,
         ghosts_asleep: asleep, ghosts_awake: awake,
-        relic_carried: s.carried, salt_carried: s.salt, metal_carried: s.metal == .None,
+        relic_carried: s.carried, salt_carried: s.salt, metal_carried: s.metal == .None, jars_carried: s.jars,
         health: s.health, turns: s.turns, outcome: s.outcome }
 }
 
@@ -201,21 +238,31 @@ fn make_noise(mut s: State, room: u64) {
     }
 }
 
-// Walking into a closed door breaks it, from both sides, and goes no further.
+// Remove a door or web from a doorway, as seen from both its rooms.
+fn clear_way(mut s: State, room: u64, direction: u64) {
+    let other = beyond(s.rooms, room, direction)
+    set(mut s.rooms[room].doors, direction, false)
+    set(mut s.rooms[room].webs, direction, false)
+    set(mut s.rooms[other].doors, (direction + 2) % 4, false)
+    set(mut s.rooms[other].webs, (direction + 2) % 4, false)
+}
+
+// Walking into a closed door breaks it, and into a web tears it, and goes no further.
+// Only the door is heard.
 fn walk(mut s: State, direction: u64) {
     let here = s.rooms[s.room]
     if !has_exit(here.exits, direction) { return }
-    let other = beyond(s.rooms, s.room, direction)
     if has_exit(here.doors, direction) {
-        set(mut s.rooms[s.room].doors, direction, false)
-        set(mut s.rooms[other].doors, (direction + 2) % 4, false)
+        clear_way(mut s, s.room, direction)
         make_noise(mut s, s.room)
-    } else { s.room = other }
+    } else if has_exit(here.webs, direction) { clear_way(mut s, s.room, direction) }
+    else { s.room = beyond(s.rooms, s.room, direction) }
 }
 
-// Relic, salt and metal share four slots, one each.
+// Relic, salt, metal and jars share four slots, one each.
 fn take(mut s: State) {
     let held = s.salt + (if s.carried { 1 } else { 0 }) + (if s.metal == .None { 1 } else { 0 })
+        + s.jars.oil + s.jars.water + s.jars.fire + s.jars.lightning
     if held >= 4 { return }
     if s.room == s.relic && !s.carried {
         s.carried = true
@@ -224,14 +271,28 @@ fn take(mut s: State) {
         s.rooms[s.room].salt = false
         s.salt = s.salt + 1
     } else if s.metal == .Some(s.room) { s.metal = .None }
+    else if s.rooms[s.room].jar is .Some(jar) {
+        s.rooms[s.room].jar = .None
+        match jar {
+            Jar.Oil => { s.jars.oil = s.jars.oil + 1 },
+            Jar.Water => { s.jars.water = s.jars.water + 1 },
+            Jar.Fire => { s.jars.fire = s.jars.fire + 1 },
+            Jar.Lightning => { s.jars.lightning = s.jars.lightning + 1 },
+        }
+    }
 }
 
-// Metal lands in the next room, or in this one when a wall or closed door stops it.
-fn throw_metal(mut s: State, direction: u64) {
-    if s.metal != .None { return }
+// A thrown thing lands in the next room, or in this one when a wall or closed door
+// stops it. A web does not.
+fn landing(s: State, direction: u64) -> u64 {
     let here = s.rooms[s.room]
     let open = has_exit(here.exits, direction) && !has_exit(here.doors, direction)
-    let lands = if open { beyond(s.rooms, s.room, direction) } else { s.room }
+    if open { beyond(s.rooms, s.room, direction) } else { s.room }
+}
+
+fn throw_metal(mut s: State, direction: u64) {
+    if s.metal != .None { return }
+    let lands = landing(s, direction)
     s.metal = .Some(lands)
     make_noise(mut s, lands)
 }
@@ -242,6 +303,78 @@ fn attack(mut s: State) {
             s.ghosts[i].strength = s.ghosts[i].strength - 1
             make_noise(mut s, s.room)
             return
+        }
+    }
+}
+
+fn less(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+// Hurt everything in a room: each ghost loses `strength` and the adventurer twice that.
+fn harm(mut s: State, room: u64, strength: u64) {
+    for i in 0..2 {
+        if s.ghosts[i].room == room { s.ghosts[i].strength = less(s.ghosts[i].strength, strength) }
+    }
+    if s.room == room { s.health = less(s.health, strength * 2) }
+}
+
+// Oil burns for three turns and is used up; a bare floor burns for one. Water does not
+// burn. Doors and webs on a burning room's doorways are gone at once.
+fn ignite(mut s: State, room: u64) {
+    let floor = s.rooms[room].floor
+    if floor == Floor.Water { return }
+    if floor == Floor.Oil {
+        s.rooms[room].fire = 3
+        s.rooms[room].floor = Floor.Bare
+    } else if s.rooms[room].fire == 0 { s.rooms[room].fire = 1 }
+    for d in 0..4 { if has_exit(s.rooms[room].exits, d) { clear_way(mut s, room, d) } }
+}
+
+fn break_jar(mut s: State, jar: Jar, room: u64) {
+    match jar {
+        Jar.Oil => {
+            if s.jars.oil == 0 { return }
+            s.jars.oil = s.jars.oil - 1
+            if s.rooms[room].floor == Floor.Water { return }
+            s.rooms[room].floor = Floor.Oil
+            if s.rooms[room].fire > 0 { ignite(mut s, room) }
+        },
+        Jar.Water => {
+            if s.jars.water == 0 { return }
+            s.jars.water = s.jars.water - 1
+            s.rooms[room].floor = Floor.Water
+            s.rooms[room].fire = 0
+        },
+        Jar.Fire => {
+            if s.jars.fire == 0 { return }
+            s.jars.fire = s.jars.fire - 1
+            ignite(mut s, room)
+        },
+        Jar.Lightning => {
+            if s.jars.lightning == 0 { return }
+            s.jars.lightning = s.jars.lightning - 1
+            if s.rooms[room].floor == Floor.Water { harm(mut s, room, 3) }
+        },
+    }
+}
+
+// Every burning room hurts what is in it, burns down by a turn, and lights the oil one
+// doorway away. Rooms lit here first hurt and spread next turn.
+fn burn(mut s: State) {
+    let before = s.rooms
+    for i in 0..10 {
+        if before[i].fire > 0 {
+            harm(mut s, i, 1)
+            s.rooms[i].fire = s.rooms[i].fire - 1
+        }
+    }
+    for i in 0..10 {
+        if before[i].fire > 0 {
+            for d in 0..4 {
+                if has_exit(before[i].exits, d) {
+                    let other = beyond(before, i, d)
+                    if s.rooms[other].floor == Floor.Oil { ignite(mut s, other) }
+                }
+            }
         }
     }
 }
@@ -288,7 +421,7 @@ fn ghost_step(rooms: [Room; 10], from: u64, target: u64) -> u64 {
 }
 
 /// Every action costs a turn, even one with no effect. Awake ghosts that began the
-/// turn beside the adventurer strike, then each moves one room towards the last noise it
+/// turn beside the adventurer strike, fires burn and spread, then each ghost left moves one room towards the last noise it
 /// heard, or stays if it has heard none.
 /// Reaching the entrance alive with the relic wins, on turn 300 too; otherwise turn
 /// 300 loses.
@@ -312,12 +445,21 @@ pub fn step(s: State, action: Action) -> State {
         Action.ThrowEast => { throw_metal(mut next, 1) },
         Action.ThrowSouth => { throw_metal(mut next, 2) },
         Action.ThrowWest => { throw_metal(mut next, 3) },
+        Action.UseJar { jar } => { break_jar(mut next, jar, next.room) },
+        Action.ThrowJar { jar, side } => {
+            let direction: u64 = match side { Side.North => 0, Side.East => 1, Side.South => 2, Side.West => 3 }
+            let lands = landing(next, direction)
+            break_jar(mut next, jar, lands)
+        },
     }
     for i in 0..2 {
         // Strength before the action: a ghost defeated this turn still strikes.
         if s.ghosts[i].room == s.room && s.ghosts[i].strength > 0 && next.ghosts[i].awake {
-            next.health = if next.health > 2 { next.health - 2 } else { 0 }
+            next.health = less(next.health, 2)
         }
+    }
+    burn(mut next)
+    for i in 0..2 {
         let ghost = next.ghosts[i]
         if ghost.awake && ghost.strength > 0 {
             if ghost.heard is .Some(noise) {
@@ -405,7 +547,7 @@ pub fn salt_aware(history: [View]) -> Action {
 }
 
 @derive(Copy, Eq, Show)
-priv enum Script { Ignore, Brute, SaltAware }
+priv enum Script { Ignore, Brute, SaltAware, Jars }
 
 // The referee holds the state and hands the script nothing but views.
 fn play(seed: u64, script: Script) -> Vec<Frame> {
@@ -417,6 +559,7 @@ fn play(seed: u64, script: Script) -> Vec<Frame> {
             Script.Ignore => explore(history),
             Script.Brute => brute(history),
             Script.SaltAware => salt_aware(history),
+            Script.Jars => jar_script(history),
         }
         state = step(state, action)
         history.push(observe(state))
@@ -458,6 +601,8 @@ test "v0 dungeons are connected grids with two-way exits and differ between seed
         let .Some(metal) = s.metal else { assert false; return }
         assert metal != s.entrance && metal != s.relic && !s.rooms[metal].salt
         let sides: u64 = 0
+        let webs: u64 = 0
+        let jars = Vec.new<Jar>()
         for ghost in s.ghosts {
             assert ghost.room != s.entrance && ghost.strength == 3 && !ghost.awake
         }
@@ -480,7 +625,16 @@ test "v0 dungeons are connected grids with two-way exits and differ between seed
         }
         for i in 0..10 {
             assert reached[i]
+            if s.rooms[i].jar is .Some(jar) {
+                assert i != s.entrance
+                jars.push(jar)
+            }
             for d in 0..4 {
+                if has_exit(s.rooms[i].webs, d) {
+                    webs = webs + 1
+                    assert has_exit(s.rooms[i].exits, d) && !has_exit(s.rooms[i].doors, d)
+                    assert has_exit(s.rooms[beyond(s.rooms, i, d)].webs, (d + 2) % 4)
+                }
                 if has_exit(s.rooms[i].doors, d) {
                     sides = sides + 1
                     assert has_exit(s.rooms[i].exits, d)
@@ -488,7 +642,12 @@ test "v0 dungeons are connected grids with two-way exits and differ between seed
                 }
             }
         }
-        assert sides == 4
+        assert sides == 4 && webs == 2 && jars.len() == 5
+        for jar in [Jar.Oil, Jar.Water, Jar.Fire, Jar.Lightning] {
+            let count: u64 = 0
+            for found in jars { if found == jar { count = count + 1 } }
+            assert count == (if jar == Jar.Oil { 2 } else { 1 })
+        }
         if seed >= 1000 { second.insert(map_of(s)) }
         maps.insert(map_of(s))
     }
@@ -546,27 +705,28 @@ fn compare(first: u64) -> Comparison {
 // The figures in docs/design.md. They also catch any change to the dungeons.
 test "v0 paired scripts on seeds 0 to 999 and every game replays" {
     assert compare(0) == Comparison {
-        ignore: Tally { won: 884, lost: 116, timed_out: 0, health: 6132, turns: 13062 },
-        brute: Tally { won: 609, lost: 391, timed_out: 0, health: 4082, turns: 13909 },
-        salt: Tally { won: 661, lost: 201, timed_out: 138, health: 5260, turns: 52389 },
+        ignore: Tally { won: 882, lost: 118, timed_out: 0, health: 6118, turns: 13533 },
+        brute: Tally { won: 609, lost: 391, timed_out: 0, health: 4082, turns: 14369 },
+        salt: Tally { won: 661, lost: 201, timed_out: 138, health: 5260, turns: 52773 },
         both_won: 512, only_salt_won: 149, only_brute_won: 97, neither_won: 242 }
 }
 
 test "v0 paired scripts on seeds 1000 to 1999 and every game replays" {
     assert compare(1000) == Comparison {
-        ignore: Tally { won: 885, lost: 115, timed_out: 0, health: 6238, turns: 13184 },
-        brute: Tally { won: 584, lost: 416, timed_out: 0, health: 3978, turns: 14073 },
-        salt: Tally { won: 667, lost: 207, timed_out: 126, health: 5184, turns: 49017 },
+        ignore: Tally { won: 882, lost: 118, timed_out: 0, health: 6232, turns: 13640 },
+        brute: Tally { won: 584, lost: 416, timed_out: 0, health: 3978, turns: 14543 },
+        salt: Tally { won: 667, lost: 207, timed_out: 126, health: 5184, turns: 49404 },
         both_won: 500, only_salt_won: 167, only_brute_won: 84, neither_won: 249 }
 }
 
 // Entrance at the west end of a corridor, relic one room east of it, metal at the far
-// end. No salt or doors, and both ghosts already gone.
+// end. No salt, doors, webs or jars, and both ghosts already gone.
 fn corridor() -> State {
     let s = start(0)
     let closed = Exits { north: false, east: false, south: false, west: false }
     for i in 0..10 {
-        s.rooms[i] = Room { x: i.to_i64(), y: 0, salted: closed, doors: closed, salt: false,
+        s.rooms[i] = Room { x: i.to_i64(), y: 0, salted: closed, doors: closed, webs: closed, salt: false,
+            jar: .None, floor: Floor.Bare, fire: 0,
             exits: Exits { north: false, east: i < 9, south: false, west: i > 0 } }
     }
     for i in 0..2 { s.ghosts[i] = Ghost { room: 9, strength: 0, awake: false, heard: .None } }
@@ -730,8 +890,122 @@ test "v0 awake ghosts go to the last noise, away from the adventurer too" {
     assert s.ghosts[0].awake && s.ghosts[0].room == 8
 }
 
+// A corridor with the adventurer in room 2, carrying two jars of each kind, more than a
+// game allows.
+fn armed() -> State {
+    let s = corridor()
+    s.room = 2
+    s.jars = Jars { oil: 2, water: 2, fire: 2, lightning: 2 }
+    s
+}
+
+fn use_jar(jar: Jar) -> Action { Action.UseJar { jar } }
+fn throw_east(jar: Jar) -> Action { Action.ThrowJar { jar, side: Side.East } }
+
+test "v0 jars fill slots and are spent" {
+    let s = corridor()
+    s.room = 2
+    for jar in [Jar.Oil, Jar.Water, Jar.Fire, Jar.Lightning] {
+        s.rooms[2].jar = .Some(jar)
+        s = step(s, Action.Take)
+        assert observe(s).jar_here == .None
+    }
+    assert observe(s).jars_carried == Jars { oil: 1, water: 1, fire: 1, lightning: 1 }
+    s.rooms[2].jar = .Some(Jar.Oil)
+    s = step(s, Action.Take)
+    assert observe(s).jar_here == .Some(Jar.Oil) && observe(s).jars_carried.oil == 1
+    s = all(s, [throw_east(Jar.Water), Action.Take])
+    assert observe(s).jars_carried == Jars { oil: 2, water: 0, fire: 1, lightning: 1 }
+    assert observe(step(s, Action.East)).floor == Floor.Water
+    // Using or throwing a jar that is not carried does nothing.
+    assert observe(step(s, use_jar(Jar.Water))).floor == Floor.Bare
+}
+
+test "v0 fire spreads across oil one room a turn and burns everything there" {
+    let s = armed()
+    for i in 4..6 { s.rooms[i].floor = Floor.Oil }
+    s.rooms[7].floor = Floor.Oil
+    s.ghosts[0] = Ghost { room: 3, strength: 3, awake: false, heard: .None }
+    s.ghosts[1] = Ghost { room: 4, strength: 3, awake: false, heard: .None }
+    s = all(s, [throw_east(Jar.Oil), throw_east(Jar.Fire)])
+    assert s.ghosts[0].strength == 2 && s.ghosts[1].strength == 3
+    assert s.rooms[4].fire > 0 && s.rooms[5].fire == 0
+    s = step(s, Action.Wait)
+    assert s.ghosts[0].strength == 1 && s.ghosts[1].strength == 2 && s.rooms[5].fire > 0
+    // Three turns burn a ghost away; the adventurer next door is not touched.
+    s = step(s, Action.Wait)
+    assert s.ghosts[0].strength == 0 && s.ghosts[1].strength == 1 && s.rooms[3].fire == 0
+    assert observe(s).health == 10
+    s = all(s, [Action.Wait, Action.Wait, Action.Wait])
+    // The oil is used up, and fire does not cross the bare room to the oil beyond it.
+    for room in s.rooms { assert room.fire == 0 }
+    assert s.ghosts[1].strength == 0 && s.rooms[4].floor == Floor.Bare && s.rooms[7].floor == Floor.Oil
+}
+
+test "v0 the adventurer burns too" {
+    let s = all(armed(), [use_jar(Jar.Oil), use_jar(Jar.Fire)])
+    assert observe(s).burning && observe(s).health == 8
+    // Leaving escapes it; coming back does not.
+    let out = step(s, Action.East)
+    assert observe(out).health == 8 && observe(step(out, Action.West)).health == 6
+    // More oil keeps it alight, and staying is deadly.
+    let dead = all(s, [use_jar(Jar.Oil), Action.Wait, Action.Wait])
+    assert observe(dead).health == 2 && !observe(dead).burning
+    s.health = 2
+    assert observe(step(s, Action.Wait)).outcome == Outcome.Lost
+    // A bare floor burns for one turn only.
+    let bare = all(armed(), [use_jar(Jar.Fire), Action.Wait])
+    assert observe(bare).health == 8 && !observe(bare).burning
+}
+
+test "v0 fire burns doors and webs in silence and a web is torn in silence" {
+    let s = armed()
+    shut(mut s, 2)
+    s.rooms[1].webs.east = true
+    s.rooms[2].webs.west = true
+    s.ghosts[0] = Ghost { room: 3, strength: 3, awake: false, heard: .None }
+    let torn = step(s, Action.West)
+    assert observe(torn).east == 2 && !observe(torn).webs.west && !torn.rooms[1].webs.east
+    assert !woken(s, 1, 9, Action.West).0
+    assert observe(step(torn, Action.West)).east == 1
+    // The closed door stops the jar, which breaks here and burns both.
+    let burnt = step(s, throw_east(Jar.Fire))
+    assert !observe(burnt).doors.east && !observe(burnt).webs.west && observe(burnt).health == 8
+    assert !burnt.rooms[3].doors.west && !burnt.rooms[1].webs.east && !burnt.ghosts[0].awake
+    // A web stops nothing thrown, and oil lit beyond a door catches once it has burnt.
+    let west = Action.ThrowJar { jar: Jar.Water, side: Side.West }
+    assert step(s, west).rooms[1].floor == Floor.Water
+    s.rooms[3].floor = Floor.Oil
+    assert step(s, use_jar(Jar.Fire)).rooms[3].fire > 0
+}
+
+test "v0 water puts out fire and keeps a room from burning" {
+    let s = all(armed(), [use_jar(Jar.Oil), use_jar(Jar.Fire), use_jar(Jar.Water)])
+    assert !observe(s).burning && observe(s).floor == Floor.Water && observe(s).health == 8
+    // Neither fire nor more oil takes on water.
+    s = all(s, [use_jar(Jar.Oil), use_jar(Jar.Fire), Action.Wait])
+    assert observe(s).health == 8 && observe(s).floor == Floor.Water
+    // Nor does fire spread to oil that water has washed away.
+    let washed = all(armed(), [throw_east(Jar.Oil), throw_east(Jar.Water), use_jar(Jar.Fire)])
+    assert washed.rooms[3].fire == 0
+}
+
+test "v0 water carries lightning to everything in it" {
+    let s = armed()
+    for i in 0..2 { s.ghosts[i] = Ghost { room: 2, strength: 3, awake: false, heard: .None } }
+    let dry = step(s, use_jar(Jar.Lightning))
+    assert observe(dry).health == 10 && observe(dry).ghosts_asleep == 2 && dry.jars.lightning == 1
+    let wet = all(s, [use_jar(Jar.Water), use_jar(Jar.Lightning)])
+    assert observe(wet).health == 4 && observe(wet).ghosts_asleep == 0
+    assert observe(step(wet, use_jar(Jar.Lightning))).outcome == Outcome.Lost
+    // From the next room only the ghosts are struck.
+    s.room = 1
+    let safe = all(s, [throw_east(Jar.Water), throw_east(Jar.Lightning)])
+    assert observe(safe).health == 10 && safe.ghosts[0].strength == 0 && safe.ghosts[1].strength == 0
+}
+
 test "v0 games with doors broken and metal thrown replay exactly" {
-    // Every action in turn, on dungeons the scripts' games are also checked on.
+    // Every action but those with jars in turn, on dungeons the scripts' games are also checked on.
     let script = [Action.North, Action.East, Action.South, Action.West, Action.Take, Action.Attack,
         Action.ThrowNorth, Action.Take, Action.ThrowEast, Action.Take, Action.ThrowSouth, Action.Take,
         Action.ThrowWest, Action.SaltNorth, Action.SaltEast, Action.SaltSouth, Action.SaltWest, Action.Wait]
@@ -753,6 +1027,43 @@ test "v0 games with doors broken and metal thrown replay exactly" {
         }
     }
     assert thrown > 0 && broken > 0
+}
+
+// Explore for jars instead of salt, and break them two by two: fire on oil, then water
+// on the fire, or lightning on water.
+fn jar_script(history: [View]) -> Action {
+    let here = history[history.len() - 1]
+    let jars = here.jars_carried
+    if here.floor == Floor.Water && jars.lightning > 0 { return use_jar(Jar.Lightning) }
+    if here.floor == Floor.Oil && jars.fire > 0 { return use_jar(Jar.Fire) }
+    if jars.water > 0 && (here.burning || jars.lightning > 0) { return use_jar(Jar.Water) }
+    if jars.oil > 0 && jars.fire > 0 { return use_jar(Jar.Oil) }
+    let held = jars.oil + jars.water + jars.fire + jars.lightning + here.salt_carried + (if here.metal_carried { 1 } else { 0 })
+    if here.jar_here != .None && held < 4 { return Action.Take }
+    let saltless = history.to_vec()
+    saltless[history.len() - 1].salt_here = false
+    explore(saltless)
+}
+
+test "v0 games with rooms burnt, doused and electrified replay exactly" {
+    let burnt: u64 = 0
+    let doused: u64 = 0
+    let struck: u64 = 0
+    for seed in 0..200 {
+        let frames = play(seed, Script.Jars)
+        let actions = Vec.new<Action>()
+        for frame in frames { actions.push(frame.action) }
+        let again = run(seed, actions)
+        for i in 0..frames.len() { assert frames[i] == again[i] }
+        for i in 1..frames.len() {
+            let before = frames[i - 1].view
+            let after = frames[i].view
+            if frames[i].action == use_jar(Jar.Fire) && after.burning { burnt = burnt + 1 }
+            if frames[i].action == use_jar(Jar.Water) && before.burning && !after.burning { doused = doused + 1 }
+            if frames[i].action == use_jar(Jar.Lightning) && before.health >= after.health + 6 { struck = struck + 1 }
+        }
+    }
+    assert burnt > 0 && doused > 0 && struck > 0
 }
 
 test "v0 a fight costs six health and a second kills" {
@@ -781,6 +1092,10 @@ test "v0 views hide the relic and rooms not yet seen" {
     b.rooms[1].salt = true
     b.ghosts[0] = Ghost { room: 1, strength: 2, awake: true, heard: .Some(5) }
     b.metal = .Some(3)
+    b.rooms[1].jar = .Some(Jar.Fire)
+    b.rooms[1].floor = Floor.Oil
+    b.rooms[2].fire = 2
+    b.rooms[3].webs.east = true
     shut(mut b, 4)
     assert a != b
     assert observe(a) == observe(b)
@@ -788,8 +1103,10 @@ test "v0 views hide the relic and rooms not yet seen" {
         exits: Exits { north: false, east: true, south: false, west: false },
         salted: Exits { north: false, east: false, south: false, west: false },
         doors: Exits { north: false, east: false, south: false, west: false },
-        relic_here: false, salt_here: false, metal_here: false, ghosts_asleep: 0, ghosts_awake: 0,
-        relic_carried: false, salt_carried: 0, metal_carried: false, health: 10, turns: 0, outcome: Outcome.Playing }
+        webs: Exits { north: false, east: false, south: false, west: false },
+        relic_here: false, salt_here: false, metal_here: false, jar_here: .None, floor: Floor.Bare, burning: false, ghosts_asleep: 0, ghosts_awake: 0,
+        relic_carried: false, salt_carried: 0, metal_carried: false,
+        jars_carried: Jars { oil: 0, water: 0, fire: 0, lightning: 0 }, health: 10, turns: 0, outcome: Outcome.Playing }
     assert observe(step(a, Action.East)).relic_here
     assert !observe(step(b, Action.East)).relic_here
 }

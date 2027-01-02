@@ -1,6 +1,6 @@
 # The first dungeon: design draft
 
-Status: agreed as the starting design. Disposable experiments exist, and so does a [first slice of V0](#v0-first-slice-fetch-the-relic) with ghosts, salt, noise, doors and throwing; the rest of the game described below is not built yet. Every number is a starting guess, to be tuned in V0.
+Status: agreed as the starting design. Disposable experiments exist, and so does a [first slice of V0](#v0-first-slice-fetch-the-relic) with ghosts, salt, noise, doors, throwing, fire, oil, water and lightning; the rest of the game described below is not built yet. Every number is a starting guess, to be tuned in V0.
 
 ## Disposable room preflight
 
@@ -66,17 +66,28 @@ The [multi-room tracing measurement](journey-tracing-measurement.md) reports war
 
 ## V0 first slice: fetch the relic
 
-The `v0` package starts step 1 of the order of work. It is separate from the disposable experiments above and replaces none of their results. It has the ten-room grid, the relic, the way home, ghosts, salt to stop them, wooden doors, one piece of metal to throw, and noise (world rules 5, 6, 7, 8 and 12). It has no other monsters, items or world rules, no words, and no expert script that knows every rule yet.
+The `v0` package starts step 1 of the order of work. It is separate from the disposable experiments above and replaces none of their results. It has the ten-room grid, the relic, the way home, ghosts, salt to stop them, wooden doors, a web, one piece of metal to throw, jars of oil, water, fire and lightning, and noise (world rules 1 to 8, and 12). It has no other monsters, items or world rules, no words, and no expert script that knows every rule yet.
 
-**The dungeon.** The starting number alone decides it. Ten rooms grow one at a time inside a five-by-five grid, each joined to a room already there, so every room can be reached. Each remaining wall between neighbouring rooms then opens with a one-in-four chance, which gives some dungeons loops. Every exit works both ways. The entrance and the relic are in two different rooms, chosen at random. Four single portions of salt lie in four different rooms, chosen at random from the eight that are neither the entrance nor the relic's. Two sleeping ghosts are in two different rooms, chosen at random from the nine that are not the entrance, so a ghost can share a room with the relic or with salt. One piece of metal lies in a room chosen at random from the four that are not the entrance and hold neither the relic nor salt. Two different doorways, chosen at random from all of them, start with a closed wooden door. Metal and doors are drawn last, so they leave the rooms, relic, salt and ghosts of every starting number as they were before metal and doors existed.
+**The dungeon.** The starting number alone decides it. Ten rooms grow one at a time inside a five-by-five grid, each joined to a room already there, so every room can be reached. Each remaining wall between neighbouring rooms then opens with a one-in-four chance, which gives some dungeons loops. Every exit works both ways. The entrance and the relic are in two different rooms, chosen at random. Four single portions of salt lie in four different rooms, chosen at random from the eight that are neither the entrance nor the relic's. Two sleeping ghosts are in two different rooms, chosen at random from the nine that are not the entrance, so a ghost can share a room with the relic or with salt. One piece of metal lies in a room chosen at random from the four that are not the entrance and hold neither the relic nor salt. Two different doorways, chosen at random from all of them, start with a closed wooden door. Metal and doors are drawn last, so they leave the rooms, relic, salt and ghosts of every starting number as they were before metal and doors existed. After them, for the same reason, come the web and the jars. One more doorway, chosen at random from those without a door, starts with a web across it. Five jars, two of oil and one each of water, fire and lightning, lie in five different rooms chosen at random from the nine that are not the entrance, so a jar can share a room with anything else. Every floor starts bare.
 
-**Turns.** The actions are north, east, south, west, take, wait, attack, use salt on the north, east, south or west doorway, and throw the metal north, east, south or west. Each costs one turn, including one with no effect, such as a move into a wall or a take with nothing there. Take picks up one item: the relic first, then salt, then metal. Stepping into the entrance alive with the relic wins at once; there is no exit action, and being at the entrance without the relic ends nothing. A game not won by the end of turn 300 is lost; a win on turn 300 counts. Health starts at 10, only ghosts lower it, and nothing restores it. Reaching 0 loses at once, even on the step into the entrance. After a win or a loss, actions change nothing. The score is 1 for a win and 0 otherwise.
+**Turns.** The actions are north, east, south, west, take, wait, attack, use salt on the north, east, south or west doorway, throw the metal north, east, south or west, use a jar of any of the four kinds, and throw one north, east, south or west. Each costs one turn, including one with no effect, such as a move into a wall or a take with nothing there. Take picks up one item: the relic first, then salt, then metal, then a jar. Stepping into the entrance alive with the relic wins at once; there is no exit action, and being at the entrance without the relic ends nothing. A game not won by the end of turn 300 is lost; a win on turn 300 counts. Health starts at 10, only ghosts, fire and lightning lower it, and nothing restores it. Reaching 0 loses at once, even on the step into the entrance. After a win or a loss, actions change nothing. The score is 1 for a win and 0 otherwise.
 
-**Inventory.** There are four slots. The relic, the metal and each portion of salt fill one each. Take with no free slot does nothing. Nothing can be put down quietly, but using salt or throwing the metal frees its slot.
+**Inventory.** There are four slots. The relic, the metal, each portion of salt and each jar fill one each. Take with no free slot does nothing. Nothing can be put down quietly, but using salt, throwing the metal, or using or throwing a jar frees its slot.
 
 **Salt.** Using a portion lays a line across one doorway of the current room, for the rest of the game. No ghost can cross that doorway in either direction; the adventurer can. Using salt on a wall or on a doorway already salted does nothing and keeps the portion.
 
-**Doors.** A closed door is seen from both of its rooms. Moving into it breaks it for good and uses the turn, and the adventurer stays where they are; the next move goes through. There is no separate action for this, no way to open a door quietly and no way to close one. A door stops the adventurer and thrown metal. It does not stop ghosts, which only salt does, and salt can be laid across its doorway before or after it is broken.
+**Doors.** A closed door is seen from both of its rooms. Moving into it breaks it for good and uses the turn, and the adventurer stays where they are; the next move goes through. There is no separate action for this, no way to open a door quietly and no way to close one. A door stops the adventurer and anything thrown. It does not stop ghosts, which only salt does, and salt can be laid across its doorway before or after it is broken.
+
+**Webs.** A web is seen from both of its rooms. Moving into it tears it for good and uses the turn, just as with a door, but makes no noise. It stops only the adventurer: ghosts and thrown things pass through and leave it whole.
+
+**Jars.** Using a jar breaks it in the adventurer's own room. Throwing it breaks it where thrown metal would land: in the next room, or in the adventurer's own when a wall or a closed door is in the way. Either way the jar is spent, even if it changes nothing. Using or throwing a jar that is not carried does nothing. Breaking a jar is silent.
+
+- **Oil** covers the room's floor. In a burning room it catches at once. On a wet floor it is washed away.
+- **Water** puts out any fire in the room, washes away any oil, and leaves the floor wet for the rest of the game. A wet room cannot burn.
+- **Fire** sets the room alight, unless its floor is wet.
+- **Lightning** strikes everything standing in the room if its floor is wet: each ghost there, asleep or awake, loses three strength, and the adventurer, if there, loses six health. On any other floor it does nothing.
+
+**Fire.** An oiled room burns for three turns, counting the one in which it catches, and the oil is used up. Any other room burns for one. More oil on a burning room starts its three turns again; more fire does nothing. When a room catches, every closed door and web on its doorways burns away at once and in silence. Each turn a burning room takes one strength from every ghost in it, asleep or awake, and two health from the adventurer if they are in it. It then lights every oiled room that a doorway joins to it, salted or not. A room lit that way first does harm, and first spreads, on the next turn, so fire crosses oil one room a turn and leaves the adventurer one action to get out. Fire does not cross a room without oil. Items, salt and the relic do not burn, and neither fire nor lightning wakes a ghost that lives through it.
 
 **Throwing.** Thrown metal flies through the doorway and lands in the next room. A wall or a closed door stops it, and it lands in the adventurer's own room without breaking the door. It hurts nothing, and it can be picked up and thrown again. Throwing with no metal does nothing.
 
@@ -84,23 +95,24 @@ The `v0` package starts step 1 of the order of work. It is separate from the dis
 
 **Ghosts.** A ghost has three strength and begins asleep. A sleeping ghost does nothing. Picking up the relic wakes every ghost, wherever it is, but is not a noise; otherwise only noise wakes one. An attack removes one strength from the lowest-numbered ghost in the room, and a ghost with none left is gone. Everything is decided in this order each turn:
 
-1. The adventurer's action happens, including any noise and waking.
-2. Every awake ghost that began the turn in the adventurer's room takes two health, even if the action defeated it or the adventurer walked away. Defeating one ghost therefore costs six health.
-3. Every awake ghost moves one room along a shortest route to the last noise it heard, through unsalted doorways, trying north, east, south, west in that order when routes tie. It does so even when it is with the adventurer, so a noise elsewhere can draw it away. With no such route, or once it is where the noise was, it stays where it is. A ghost that arrives beside the adventurer does not strike until the next turn.
+1. The adventurer's action happens, including any noise and waking, a jar's effect and any door or web it burns.
+2. Every awake ghost that began the turn in the adventurer's room takes two health, even if the action defeated it or the adventurer walked away. Defeating one ghost by attacks therefore costs six health.
+3. Every burning room does its harm, burns down by one turn and spreads. An adventurer who walked out this turn is not hurt; one who walked in is.
+4. Every awake ghost moves one room along a shortest route to the last noise it heard, through unsalted doorways, trying north, east, south, west in that order when routes tie. It does so even when it is with the adventurer, so a noise elsewhere can draw it away. With no such route, or once it is where the noise was, it stays where it is. A ghost that arrives beside the adventurer does not strike until the next turn.
 
 A ghost that is awake but has heard no noise, which only taking the relic can bring about, stays where it is until it hears one. It still strikes an adventurer who is with it. Ghosts never know where the adventurer is.
 
-There is no chance in any of this. Three strength, two damage and ten health are carried over from the earlier experiments. The counts, the placement, the rules for doors, throwing and noise, and the scripts below were written down before any game was measured with them and were not changed afterwards.
+There is no chance in any of this. Three strength, two damage and ten health are carried over from the earlier experiments. The counts, the placement, the rules for doors, webs, throwing, jars, fire and noise, and the scripts below were written down before any game was measured with them and were not changed afterwards.
 
-**What a player sees.** The current room only: its exits, which of its doorways are salted or have a closed door, whether the relic, salt or metal is there, how many sleeping and awake ghosts are there, and its place counted in rooms east and north of the entrance, plus whether the relic is carried, how much salt is carried, whether the metal is carried, health, turns and the outcome. A ghost's remaining strength and the noise it is heading for are not shown. The place lets a player recognise a room it has visited, and it could be worked out from the player's own moves. The starting number, the contents of other rooms, the other rooms themselves and the position inside the five-by-five grid are not shown.
+**What a player sees.** The current room only: its exits, which of its doorways are salted or have a closed door or a web, whether the relic, salt or metal is there, which jar is there, whether its floor is bare, oiled or wet, whether it is burning, how many sleeping and awake ghosts are there, and its place counted in rooms east and north of the entrance, plus whether the relic is carried, how much salt is carried, whether the metal is carried, how many jars of each kind are carried, health, turns and the outcome. A ghost's remaining strength, the noise it is heading for and how long a fire will last are not shown. A room lit on a bare floor has burnt out by the time it is next seen, so only the harm and the missing doors and webs show it burned. The place lets a player recognise a room it has visited, and it could be worked out from the player's own moves. The starting number, the contents of other rooms, the other rooms themselves and the position inside the five-by-five grid are not shown.
 
 **The scripts.** Each script's only input is the list of views so far; it is never given the starting number or the referee's state. All three share one exploring script:
 
-- **Ignore** is the exploring script alone. It takes the relic when it sees it, and takes salt when it sees it and carries fewer than three portions, which keeps a slot for the relic. Otherwise it enters the first unvisited room in the order north, east, south, west, and when there is none goes back the way it first entered the room. With the relic it goes back that way to the entrance, which is not always the shortest way. It pays no attention to ghosts, and breaks any door in its way by walking on.
+- **Ignore** is the exploring script alone. It takes the relic when it sees it, and takes salt when it sees it and carries fewer than three portions, which keeps a slot for the relic. Otherwise it enters the first unvisited room in the order north, east, south, west, and when there is none goes back the way it first entered the room. With the relic it goes back that way to the entrance, which is not always the shortest way. It pays no attention to ghosts, and breaks any door and tears any web in its way by walking on.
 - **Brute** attacks whenever an awake ghost is in the room, and otherwise explores.
 - **Salt-aware** acts only when an awake ghost is in the room. If the doorway on its way home is unsalted and it has salt, it salts that doorway; once the doorway is salted, it walks through, leaving the ghost behind. With no salt it attacks. Otherwise it explores.
 
-No script picks up or throws the metal, or listens for what its own noise will do. No script attacks a sleeping ghost, and brute carries salt it never uses. So on one starting number all three make the same moves until the first turn that begins beside an awake ghost, and brute and salt-aware differ only in how they answer it. Ignore is there to show what walking on without either answer is worth.
+No script picks up or uses the metal or a jar, or listens for what its own noise will do. No script attacks a sleeping ghost, and brute carries salt it never uses. So on one starting number all three make the same moves until the first turn that begins beside an awake ghost, and brute and salt-aware differ only in how they answer it. Ignore is there to show what walking on without either answer is worth.
 
 ### Fighting against scarce salt
 
@@ -116,12 +128,12 @@ Outside the shared build host, leave out `yard slot run --`. The tests check eve
 
 | Set | Script | Wins | Deaths | Timeouts | Mean final health | Mean turns |
 |---|---|---:|---:|---:|---:|---:|
-| 0–999 | ignore | 884 (88.4%) | 116 | 0 | 6.132 | 13.062 |
-| 0–999 | brute | 609 (60.9%) | 391 | 0 | 4.082 | 13.909 |
-| 0–999 | salt-aware | 661 (66.1%) | 201 | 138 | 5.260 | 52.389 |
-| 1000–1999 | ignore | 885 (88.5%) | 115 | 0 | 6.238 | 13.184 |
-| 1000–1999 | brute | 584 (58.4%) | 416 | 0 | 3.978 | 14.073 |
-| 1000–1999 | salt-aware | 667 (66.7%) | 207 | 126 | 5.184 | 49.017 |
+| 0–999 | ignore | 882 (88.2%) | 118 | 0 | 6.118 | 13.533 |
+| 0–999 | brute | 609 (60.9%) | 391 | 0 | 4.082 | 14.369 |
+| 0–999 | salt-aware | 661 (66.1%) | 201 | 138 | 5.260 | 52.773 |
+| 1000–1999 | ignore | 882 (88.2%) | 118 | 0 | 6.232 | 13.640 |
+| 1000–1999 | brute | 584 (58.4%) | 416 | 0 | 3.978 | 14.543 |
+| 1000–1999 | salt-aware | 667 (66.7%) | 207 | 126 | 5.184 | 49.404 |
 
 Brute and salt-aware on the same starting numbers:
 
@@ -130,50 +142,53 @@ Brute and salt-aware on the same starting numbers:
 | 0–999 | 512 | 149 | 97 | 242 | 5.2 points |
 | 1000–1999 | 500 | 167 | 84 | 249 | 8.3 points |
 
-Between the two sets, the win rate differs by 0.1 points for ignore, 2.5 for brute and 0.6 for salt-aware, and salt-aware's lead over brute by 3.1.
+Between the two sets, the win rate is the same for ignore and differs by 2.5 points for brute and 0.6 for salt-aware, and salt-aware's lead over brute by 3.1.
 
-Each set has 1,000 distinct layouts. The two sets share one, so there are 1,999 in all. Two layouts count as the same when their rooms, exits and relic match as seen from the entrance, wherever they sit in the grid; ghosts, salt, metal and doors are not compared. Replaying each game's starting number and actions gives the same state, view and score after every turn.
+Each set has 1,000 distinct layouts. The two sets share one, so there are 1,999 in all. Two layouts count as the same when their rooms, exits and relic match as seen from the entrance, wherever they sit in the grid; ghosts, salt, metal, doors, webs and jars are not compared. Replaying each game's starting number and actions gives the same state, view and score after every turn.
 
-These figures replace those measured before noise, doors and metal were added, when awake ghosts always knew where the adventurer was. The scripts are the same. Ghosts now come only when a noise calls them, so every script wins more often: ignore won 56.7 and 57.3% before, brute 16.0 and 15.0%, and salt-aware 58.3 and 55.3%.
+Adding the web and jars changed these figures a little. The scripts leave jars alone, but tearing the web costs a turn, so games run about half a turn longer. Ignore won 884 and 885 before; brute and salt-aware win and lose exactly as often as they did.
 
-**What it shows.** On these dungeons, walking on past ghosts beats both answers to them: ignore wins 22.3 and 21.8 points more often than salt-aware. An awake ghost that hears nothing new does not follow, so stopping to answer it mostly costs health, and fighting calls the other ghost if it is awake or near. Salt still beats fighting, but by far less than before. All 264 of salt-aware's timeouts are one fault in that script: a door it broke woke a ghost before it had the relic, it retreated to the entrance behind its salt, found no unvisited room next to the entrance, and waited there until turn 300.
+The figures before that replaced those measured before noise, doors and metal were added, when awake ghosts always knew where the adventurer was. The scripts are the same. Ghosts now come only when a noise calls them, so every script wins more often: ignore won 56.7 and 57.3% before, brute 16.0 and 15.0%, and salt-aware 58.3 and 55.3%.
 
-**Two contrasting games.** Seed 9 is the first that salt-aware wins and brute loses. Both scripts wake the ghost in the relic's room by taking the relic on turn 9, which leaves them eight health. From there, the health after each action is:
+**What it shows.** On these dungeons, walking on past ghosts beats both answers to them: ignore wins 22.1 and 21.5 points more often than salt-aware. An awake ghost that hears nothing new does not follow, so stopping to answer it mostly costs health, and fighting calls the other ghost if it is awake or near. Salt still beats fighting, but by far less than before. All 264 of salt-aware's timeouts are one fault in that script: a door it broke woke a ghost before it had the relic, it retreated to the entrance behind its salt, found no unvisited room next to the entrance, and waited there until turn 300.
 
-- Brute: `Attack:6, Attack:4, Attack:2, South:2, South:2, Attack:0`. The fight called the second ghost, which it meets on the way home, and it dies on turn 15.
-- Salt-aware: `SaltSouth:6, South:4, South:4, West:4, South:4, West:4`. It wins on turn 15.
+**Two contrasting games.** Seed 9 is the first that salt-aware wins and brute loses. Both scripts wake the ghost in the relic's room by taking the relic on turn 10, which leaves them eight health. From there, the health after each action is:
 
-Seed 3 is the first that brute wins and salt-aware does not. Breaking a door on turn 3 brings a ghost into the room. Brute defeats it, takes the relic and is home on turn 10 with four health. Salt-aware lays salt, walks back to the entrance with six health, and waits there until time runs out.
+- Brute: `Attack:6, Attack:4, Attack:2, South:2, South:2, Attack:0`. The fight called the second ghost, which it meets on the way home, and it dies on turn 16.
+- Salt-aware: `SaltSouth:6, South:4, South:4, West:4, South:4, West:4`. It wins on turn 16.
+
+Seed 3 is the first that brute wins and salt-aware does not. Breaking a door on turn 4 brings a ghost into the room. Brute defeats it, takes the relic and is home on turn 11 with four health. Salt-aware lays salt, walks back to the entrance with six health, and waits there until time runs out.
 
 **Gaps.**
 
 - Light and the other monsters and items are not built.
+- No script uses a jar, so these games never burn, flood or electrify a room.
 - No script uses noise: none throws metal to draw a ghost away, or goes round a door to keep quiet.
 - Salt-aware gives up the search when a ghost cuts it off before it has the relic.
 - No script lays salt before a ghost arrives, plans a shorter way home, or chooses between walking on and salting. An expert script should do all three.
-- Brute wins 58 to 61% of games here, above the 20 to 40% the pass marks ask for, and ignoring ghosts wins 88 to 89% without knowing any rule. The numbers have not been tuned to change that.
+- Brute wins 58 to 61% of games here, above the 20 to 40% the pass marks ask for, and ignoring ghosts wins 88% without knowing any rule. The numbers have not been tuned to change that.
 - Attacking a sleeping ghost is possible, but no script tries it.
 
 ### Plain terminal play and replay
 
-From the workspace root, with Blood 0.0.30, run `blood run plain -- 0` (replace 0 with any unsigned 64-bit starting number). Enter one command per line: `n`, `e`, `s`, `w` (or the full direction), `t` or `take`, `a` or `attack`, `un`, `ue`, `us`, `uw` (or `use north` and so on) to lay salt across a doorway, `tn`, `te`, `ts`, `tw` (or `throw north` and so on) to throw the metal, and `wait`. Moving into a closed door breaks it. Actions with no effect, such as moving into a wall, still cost a turn. Invalid commands cost nothing. `r` or `replay` displays the initial observation and every post-action observation again, using the same starting number and recorded actions; it does not advance the game. `q` or `quit` ends the session, and EOF ends it after processing any final unterminated command. Replay remains available after a win, death or timeout. The run and replay exist only in memory; there is no save file.
+From the workspace root, with Blood 0.0.30, run `blood run plain -- 0` (replace 0 with any unsigned 64-bit starting number). Enter one command per line: `n`, `e`, `s`, `w` (or the full direction), `t` or `take`, `a` or `attack`, `un`, `ue`, `us`, `uw` (or `use north` and so on) to lay salt across a doorway, `tn`, `te`, `ts`, `tw` (or `throw north` and so on) to throw the metal, `oil`, `water`, `fire`, `lightning` (or `use oil` and so on) to break that jar here, `oil n` (or `throw oil north`) and so on to throw it, and `wait`. Moving into a closed door breaks it, and moving into a web tears it. Actions with no effect, such as moving into a wall, still cost a turn. Invalid commands cost nothing. `r` or `replay` displays the initial observation and every post-action observation again, using the same starting number and recorded actions; it does not advance the game. `q` or `quit` ends the session, and EOF ends it after processing any final unterminated command. Replay remains available after a win, death or timeout. The run and replay exist only in memory; there is no save file.
 
 For example, the beginning of seed 0 is:
 
 ```text
-Room east=0 north=0; exits N=false E=false S=true W=false; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false
-Here: relic=false salt=false metal=false ghosts asleep=0 awake=0
-Health=10 carried=false salt carried=0 metal carried=false turn=0 outcome=Outcome.Playing
+Room east=0 north=0; exits N=false E=false S=true W=false; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false; webs N=false E=false S=false W=false
+Here: relic=false salt=false metal=false jar=none floor=bare burning=false ghosts asleep=0 awake=0
+Health=10 carried=false salt carried=0 metal carried=false jars carried oil=0 water=0 fire=0 lightning=0 turn=0 outcome=Outcome.Playing
 Visited rooms, as last seen:
-  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false relic=false salt=false metal=false ghosts=0
-Commands: n/e/s/w, t (take), a (attack), un/ue/us/uw (use salt on a doorway), tn/te/ts/tw (throw metal), wait, r (replay), q (quit)
+  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false relic=false salt=false metal=false jar=none floor=bare burning=false ghosts=0
+Commands: n/e/s/w, t (take), a (attack), un/ue/us/uw (use salt on a doorway), tn/te/ts/tw (throw metal), oil/water/fire/lightning (break that jar here; add n/e/s/w to throw it), wait, r (replay), q (quit)
 > wait
-Room east=0 north=0; exits N=false E=false S=true W=false; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false
-Here: relic=false salt=false metal=false ghosts asleep=0 awake=0
-Health=10 carried=false salt carried=0 metal carried=false turn=1 outcome=Outcome.Playing
+Room east=0 north=0; exits N=false E=false S=true W=false; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false; webs N=false E=false S=false W=false
+Here: relic=false salt=false metal=false jar=none floor=bare burning=false ghosts asleep=0 awake=0
+Health=10 carried=false salt carried=0 metal carried=false jars carried oil=0 water=0 fire=0 lightning=0 turn=1 outcome=Outcome.Playing
 ```
 
-The room list remembers only observations from visited rooms, updated on a return, so a ghost listed there may have moved since. It does not reveal the seed, unvisited rooms, or the relic, salt, metal, doors or ghosts before they are seen. It does not say what a ghost has heard. The view covers only this implemented slice, not the later monsters, items or actions. It does not implement training or V1.
+The room list remembers only observations from visited rooms, updated on a return. It does not reveal the seed, unvisited rooms, or the relic, salt, metal, jars, doors, webs, floors, fires or ghosts before they are seen. A ghost listed there may have moved since, and a fire gone out. It does not say what a ghost has heard or how long a fire will last. The view covers only this implemented slice, not the later monsters, items or actions. It does not implement training or V1.
 
 ## What we want to find out
 
