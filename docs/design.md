@@ -1,6 +1,25 @@
 # The first dungeon: design draft
 
-Status: agreed as the starting design. Nothing is built yet. Every number is a starting guess, to be tuned in V0.
+Status: agreed as the starting design. A disposable one-room experiment exists; the game described below is not built yet. Every number is a starting guess, to be tuned in V0.
+
+## Disposable room preflight
+
+This headless experiment is not V0 and does not change the game design below. It has one fixed room, eight health, a ghost with three hidden strength, a relic, and a visible clue that salt blocks ghosts. The starting number is recorded but does not change this fixed room. Attack removes one ghost strength. An unblocked ghost present at the start of a turn deals two damage after the action, even on the attack that defeats it. Salt blocks it immediately and for the rest of the run; take acquires the relic. Exit wins only if the adventurer is alive and carrying the relic; exiting empty-handed or dying loses. Score is one only on a win, otherwise zero. Actions after a terminal outcome do not change state.
+
+The player view exposes the clue, ghost presence, health, salt, relic possession, turn and outcome, but not the starting number or the ghost's remaining strength. Full trace frames contain the input, full state, player view and score; they are diagnostic records, not player observations. Replaying the recorded inputs from the same start reproduces every frame. A losing `Attack, Attack, Take, Exit` run can be forked after its first attack: replace the second attack with salt and keep the remaining two actions to win without changing the original trace.
+
+Run the two-script batch from the workspace root (Blood 0.0.28):
+
+```text
+blood test -k "scripted batch without trace" --show-output
+blood test -k "scripted batch with trace" --show-output
+```
+
+Both use starting number 17. The brute script attacks three times, takes and exits: five turns, two health, score 1. The clue script uses salt, takes and exits: three turns, eight health, score 1. The first command emits no frames; the second emits post-turn frames. For example, its last clue-script frame (source-location prefix omitted) is:
+
+```text
+Frame { action: Action.Exit, state: State { seed: 17, health: 8, ghost: 3, salted: true, relic: true, turns: 3, outcome: Outcome.Won }, view: View { health: 8, ghost_present: true, clue_salt: true, salted: true, relic_carried: true, turns: 3, outcome: Outcome.Won }, score: 1 }
+```
 
 ## What we want to find out
 
@@ -21,6 +40,8 @@ You can brute-force your way through, but it costs you. Looking around, reading 
 - Actions: move, attack, pick up, use, throw, read, wait.
 - The same starting number always gives the same dungeon, so every player can face identical games.
 - It runs without graphics. A plain view lets a person play it or watch a replay.
+
+The separate [hidden-bid duel experiment](hidden-bid-duel.md) explores simultaneous reveal; it does not change this dungeon's turn-based design.
 
 ## The world's rules
 

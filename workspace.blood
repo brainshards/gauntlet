@@ -1,3 +1,3 @@
 Workspace {
-    members: ["dungeon", "interception"]
+    members: ["dungeon", "interception", "duel", "duel_batch"]
 }

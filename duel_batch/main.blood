@@ -1,0 +1,48 @@
+namespace duel_batch
+
+// Two deterministic opponents; the referee records their submissions for replay.
+fn bid_zero(round: u64) -> u64 { round + 2 }
+fn bid_one(round: u64) -> u64 { 3 }
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let trace = args.contains("--trace")
+        let score_zero: u64 = 0
+        let score_one: u64 = 0
+        let turns: u64 = 0
+        for round in 0..3 {
+            let zero = duel.Input { player: 0, bid: bid_zero(round) }
+            let one = duel.Input { player: 1, bid: bid_one(round) }
+            let inputs = if round == 1 { [one, zero] } else { [zero, one] }
+            let state = duel.start()
+            for input in inputs {
+                state = duel.submit(state, input)
+                turns = turns + 1
+                if trace {
+                    let a = duel.view(state, 0)
+                    if a.complete {
+                        let b = duel.view(state, 1)
+                        let line = "turn $turns: player0=$a player1=$b\n"
+                        std.sys.Stdio.write_out(line)?
+                    } else {
+                        let next = if input.player == 0 { 1 } else { 0 }
+                        let pending = duel.view(state, next)
+                        let line = "turn $turns: next player$next=$pending\n"
+                        std.sys.Stdio.write_out(line)?
+                    }
+                }
+            }
+            let a = duel.view(state, 0)
+            let b = duel.view(state, 1)
+            score_zero = score_zero + a.own_score
+            score_one = score_one + b.own_score
+            if trace {
+                let line = "recorded: ${inputs[0]} then ${inputs[1]}\n"
+                std.sys.Stdio.write_out(line)?
+            }
+        }
+        let summary = "duels=3 turns=$turns scores=$score_zero:$score_one\n"
+        std.sys.Stdio.write_out(summary)?
+    }
+}

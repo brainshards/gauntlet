@@ -1,0 +1,86 @@
+namespace duel
+
+// Only view() is exposed to an opponent; State is retained by the referee.
+@derive(Copy, Eq, Show)
+pub struct State {
+    priv first: Option<u64>,
+    priv second: Option<u64>,
+}
+
+@derive(Copy, Eq, Show)
+pub struct Input { pub player: u64, pub bid: u64 }
+
+@derive(Copy, Eq, Show)
+pub struct View {
+    pub own: Option<u64>,
+    pub opponent: Option<u64>,
+    pub complete: bool,
+    pub own_score: u64,
+    pub opponent_score: u64,
+}
+
+pub fn start() -> State { State { first: .None, second: .None } }
+
+// Invalid players and repeat submissions leave the state unchanged.
+pub fn submit(state: State, input: Input) -> State {
+    if input.player == 0 && state.first.is_none() {
+        State { first: .Some(input.bid), second: state.second }
+    } else if input.player == 1 && state.second.is_none() {
+        State { first: state.first, second: .Some(input.bid) }
+    } else { state }
+}
+
+pub fn view(state: State, player: u64) -> View {
+    let own = if player == 0 { state.first } else { state.second }
+    let other = if player == 0 { state.second } else { state.first }
+    let complete = own.is_some() && other.is_some()
+    let own_score: u64 = 0
+    let opponent_score: u64 = 0
+    if complete {
+        let a = own ?? 0
+        let b = other ?? 0
+        if a > b { own_score = 2 }
+        else if a < b { opponent_score = 2 }
+        else { own_score = 1; opponent_score = 1 }
+    }
+    View { own, opponent: if complete { other } else { .None }, complete, own_score, opponent_score }
+}
+
+test "private views do not disclose the other bid" {
+    let a = submit(start(), Input { player: 0, bid: 3 })
+    let b = submit(start(), Input { player: 0, bid: 9 })
+    assert view(a, 1) == view(b, 1)
+    assert view(a, 1) == View { own: .None, opponent: .None, complete: false, own_score: 0, opponent_score: 0 }
+    let c = submit(start(), Input { player: 1, bid: 2 })
+    let d = submit(start(), Input { player: 1, bid: 8 })
+    assert view(c, 0) == view(d, 0)
+}
+
+test "both orders reveal and score win loss and tie" {
+    let a = Input { player: 0, bid: 7 }
+    let b = Input { player: 1, bid: 4 }
+    let ab = submit(submit(start(), a), b)
+    let ba = submit(submit(start(), b), a)
+    assert ab == ba
+    assert view(ab, 0) == View { own: .Some(7), opponent: .Some(4), complete: true, own_score: 2, opponent_score: 0 }
+    assert view(ab, 1) == View { own: .Some(4), opponent: .Some(7), complete: true, own_score: 0, opponent_score: 2 }
+    let tie = submit(submit(start(), Input { player: 0, bid: 5 }), Input { player: 1, bid: 5 })
+    assert view(tie, 0).own_score == 1
+    assert view(tie, 1).own_score == 1
+}
+
+test "recorded inputs replay every state view and score" {
+    // A recorded game: player 1 bid first, then player 0; a duplicate was refused.
+    let inputs = [Input { player: 1, bid: 4 }, Input { player: 0, bid: 7 }, Input { player: 0, bid: 99 }]
+    let states = [State { first: .None, second: .Some(4) }, State { first: .Some(7), second: .Some(4) }, State { first: .Some(7), second: .Some(4) }]
+    let zero = [View { own: .None, opponent: .None, complete: false, own_score: 0, opponent_score: 0 }, View { own: .Some(7), opponent: .Some(4), complete: true, own_score: 2, opponent_score: 0 }, View { own: .Some(7), opponent: .Some(4), complete: true, own_score: 2, opponent_score: 0 }]
+    let one = [View { own: .Some(4), opponent: .None, complete: false, own_score: 0, opponent_score: 0 }, View { own: .Some(4), opponent: .Some(7), complete: true, own_score: 0, opponent_score: 2 }, View { own: .Some(4), opponent: .Some(7), complete: true, own_score: 0, opponent_score: 2 }]
+    let replay = start()
+    for i in 0..3 {
+        replay = submit(replay, inputs[i])
+        assert replay == states[i]
+        assert view(replay, 0) == zero[i]
+        assert view(replay, 1) == one[i]
+    }
+    assert submit(replay, Input { player: 2, bid: 100 }) == replay
+}
