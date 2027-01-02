@@ -1,0 +1,69 @@
+namespace v0
+
+// Continue is zero; the remaining labels are compass order.
+fn salt_advice(a: Action) -> u64 {
+    if a == Action.SaltNorth { 1 } else if a == Action.SaltEast { 2 }
+    else if a == Action.SaltSouth { 3 } else if a == Action.SaltWest { 4 } else { 0 }
+}
+
+priv struct SaltRun { result: Result, picked: u64, laid: [u64; 4] }
+
+// Both players observe the same rules and use their own actual history.
+fn salt_run(seed: u64, teacher: bool) -> SaltRun {
+    let s = start(seed, Mode.Test)
+    let history = [observe(s)].to_vec()
+    let player = newcomer()
+    let picked: u64 = 0
+    let laid: [u64; 4] = [0; 4]
+    while observe(s).outcome == Outcome.Playing {
+        let before = observe(s)
+        let a = if teacher {
+            let advised = expert(mut player, before)
+            let actual = if salt_advice(advised) != 0 { advised } else { explore(history) }
+            if actual != advised { player.plan = Vec.new<Action>(); player.done = 0 }
+            player.last = actual
+            actual
+        } else { explore(history) }
+        s = step(s, a)
+        let after = observe(s)
+        if after.salt_carried > before.salt_carried { picked = picked + after.salt_carried - before.salt_carried }
+        let label = salt_advice(a)
+        if label != 0 && after.salt_carried < before.salt_carried {
+            laid[label - 1] = laid[label - 1] + before.salt_carried - after.salt_carried
+        }
+        history.push(after)
+    }
+    let v = observe(s)
+    SaltRun { result: Result { won: score(s), deaths: if v.health == 0 { 1 } else { 0 }, timeout: if v.health > 0 && v.outcome == Outcome.Lost { 1 } else { 0 }, turns: v.turns }, picked, laid }
+}
+
+test "salt advice actually lays salt on fixed starts" {
+    let total: u64 = 0
+    for seed in 1000..1100 {
+        let run = salt_run(seed, true)
+        for count in run.laid { total = total + count }
+    }
+    assert total > 0
+}
+
+// Explicit opt-in paired evaluation, never run by ordinary tests.
+pub fn measure_salt_teacher() {
+    let totals = [Result { won: 0, deaths: 0, timeout: 0, turns: 0 }; 2]
+    let picked: [u64; 2] = [0; 2]
+    let laid: [[u64; 4]; 2] = [[0; 4]; 2]
+    let gains: u64 = 0
+    let losses: u64 = 0
+    for seed in 1000..2000 {
+        let runs = [salt_run(seed, false), salt_run(seed, true)]
+        for i in 0..2 {
+            add(mut totals[i], runs[i].result)
+            picked[i] = picked[i] + runs[i].picked
+            for d in 0..4 { laid[i][d] = laid[i][d] + runs[i].laid[d] }
+        }
+        if runs[1].result.won == 1 && runs[0].result.won == 0 { gains = gains + 1 }
+        if runs[1].result.won == 0 && runs[0].result.won == 1 { losses = losses + 1 }
+    }
+    for i in 0..2 { dbg(i); dbg(totals[i]); dbg(picked[i]); for d in 0..4 { dbg(d); dbg(laid[i][d]) } }
+    dbg(gains); dbg(losses)
+    assert laid[1][0] + laid[1][1] + laid[1][2] + laid[1][3] > 0
+}
