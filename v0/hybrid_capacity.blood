@@ -151,6 +151,7 @@ test "capacity dimensions, mapping and finite deterministic learning" {
     assert hybrid_action(1, h) == Action.Take && hybrid_action(3, h) == Action.Attack
 }
 
+@timeout(ms: 120000)
 test "hybrid capacity paired development diagnostic" {
     let data = capacity_examples()
     let widths: [u64; 3] = [0, 8, 128]

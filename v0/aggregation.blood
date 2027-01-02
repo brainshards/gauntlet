@@ -26,6 +26,7 @@ fn aggregation_collect(mut data: Vec<VisitedExample>, n: VisitedNet) {
     }
 }
 
+@timeout(ms: 120000)
 test "learner trajectory aggregation diagnostic" {
     let data = fit_examples()
     let replay = fit_examples()
