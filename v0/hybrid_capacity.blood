@@ -69,6 +69,9 @@ fn capacity_choice(n: CapacityNet, x: [f64; 106]) -> u64 {
     best
 }
 fn capacity_update(mut n: CapacityNet, e: VisitedExample) {
+    capacity_update_rate(mut n, e, 0.01)
+}
+fn capacity_update_rate(mut n: CapacityNet, e: VisitedExample, rate: f64) {
     let s = capacity_scores(n, e.x)
     for a in 0..48 { if !capacity_finite(s[a]) { n.finite = false } }
     if !n.finite { return }
@@ -77,7 +80,7 @@ fn capacity_update(mut n: CapacityNet, e: VisitedExample) {
             let delta = s[a] - bit(a == e.action)
             for i in 0..106 {
                 let k = a * 106 + i
-                n.linear[k] = n.linear[k] - 0.01 * delta * e.x[i]
+                n.linear[k] = n.linear[k] - rate * delta * e.x[i]
                 if !capacity_finite(n.linear[k]) { n.finite = false }
             }
         }
@@ -89,13 +92,13 @@ fn capacity_update(mut n: CapacityNet, e: VisitedExample) {
             for j in 0..n.width {
                 let k = a * n.width + j
                 grad[j] = grad[j] + delta * n.output[k]
-                n.output[k] = n.output[k] - 0.01 * delta * h[j]
+                n.output[k] = n.output[k] - rate * delta * h[j]
                 if !capacity_finite(n.output[k]) { n.finite = false }
             }
         }
         for j in 0..n.width { if h[j] > 0.0 { for i in 0..106 {
             let k = j * 106 + i
-            n.hidden[k] = n.hidden[k] - 0.01 * grad[j] * e.x[i]
+            n.hidden[k] = n.hidden[k] - rate * grad[j] * e.x[i]
             if !capacity_finite(n.hidden[k]) { n.finite = false }
         } } }
     }
