@@ -1,9 +1,157 @@
-/// The first dungeon's rules will live here. `caps: []` in `package.blood` means they can use no
-/// clock, file, network or random source of the host, so a game depends only on its starting
-/// number and the player's actions.
+/// Disposable deterministic one-room experiment. No host capabilities are needed.
 namespace dungeon
 
-// `blood test` fails when a workspace has no tests. The game's first test replaces this one.
-test "the workspace runs its tests" {
-    assert "dungeon".len() == 7u64
+@derive(Copy, Eq, Show)
+pub enum Action { Attack, Salt, Take, Exit }
+
+@derive(Copy, Eq, Show)
+pub enum Outcome { Playing, Won, Lost }
+
+@derive(Copy, Eq, Show)
+pub struct State {
+    seed: u64,
+    health: u64,
+    ghost: u64,
+    salted: bool,
+    relic: bool,
+    turns: u64,
+    outcome: Outcome,
+}
+
+/// Only these facts are visible to a player. The ghost's remaining strength and seed are not.
+@derive(Copy, Eq, Show)
+pub struct View {
+    health: u64,
+    ghost_present: bool,
+    clue_salt: bool,
+    salted: bool,
+    relic_carried: bool,
+    turns: u64,
+    outcome: Outcome,
+}
+
+@derive(Copy, Eq, Show)
+pub struct Frame { action: Action, state: State, view: View, score: u64 }
+
+pub fn start(seed: u64) -> State {
+    State { seed, health: 8, ghost: 3, salted: false, relic: false, turns: 0, outcome: Outcome.Playing }
+}
+
+pub fn observe(s: State) -> View {
+    View { health: s.health, ghost_present: s.ghost > 0, clue_salt: true,
+        salted: s.salted, relic_carried: s.relic, turns: s.turns, outcome: s.outcome }
+}
+
+pub fn score(s: State) -> u64 {
+    if s.outcome == Outcome.Won { 1 } else { 0 }
+}
+
+/// Each live ghost strikes for two health after the action, even if that action defeats it.
+pub fn step(s: State, action: Action) -> State {
+    if s.outcome != Outcome.Playing { return s }
+    let next = s
+    next.turns = next.turns + 1
+    let strikes = next.ghost > 0 && !next.salted && action != Action.Salt
+    match action {
+        Action.Attack => { if next.ghost > 0 { next.ghost = next.ghost - 1 } },
+        Action.Salt => { next.salted = true },
+        Action.Take => { next.relic = true },
+        Action.Exit => {},
+    }
+    if strikes {
+        if next.health <= 2 { next.health = 0 } else { next.health = next.health - 2 }
+    }
+    if next.health == 0 {
+        next.outcome = Outcome.Lost
+    } else if action == Action.Exit {
+        next.outcome = if next.relic { Outcome.Won } else { Outcome.Lost }
+    }
+    next
+}
+
+/// Captures inputs and post-turn state, player view and score. Replay needs no script.
+pub fn run(seed: u64, actions: [Action]) -> Vec<Frame> {
+    let frames = Vec.new<Frame>()
+    let state = start(seed)
+    for action in actions {
+        state = step(state, action)
+        frames.push(Frame { action, state, view: observe(state), score: score(state) })
+    }
+    frames
+}
+
+fn brute() -> Vec<Action> {
+    [Action.Attack, Action.Attack, Action.Attack, Action.Take, Action.Exit].to_vec()
+}
+
+fn clue() -> Vec<Action> {
+    [Action.Salt, Action.Take, Action.Exit].to_vec()
+}
+
+fn check_replay(frames: [Frame]) {
+    let replay = start(17)
+    for frame in frames {
+        replay = step(replay, frame.action)
+        assert replay == frame.state
+        assert observe(replay) == frame.view
+        assert score(replay) == frame.score
+    }
+}
+
+// A batch is intentionally just the two scripts, not a shared harness.
+fn batch(trace: bool) {
+    let a = run(17, brute())
+    let b = run(17, clue())
+    check_replay(a)
+    check_replay(b)
+    if trace {
+        for frame in a { dbg(frame) }
+        for frame in b { dbg(frame) }
+    }
+    assert a[4].state.turns == 5
+    assert a[4].state.health == 2
+    assert a[4].score == 1
+    assert b[2].state.turns == 3
+    assert b[2].state.health == 8
+    assert b[2].score == 1
+}
+
+test "scripted batch without trace" { batch(false) }
+test "scripted batch with trace" { batch(true) }
+
+test "observations hide unseen facts and exit requires a living carrier" {
+    let a = start(17)
+    let b = start(18)
+    b.ghost = 1
+    assert a != b
+    assert observe(a) == observe(b)
+    assert observe(a).clue_salt
+    let empty_exit = step(a, Action.Exit)
+    assert empty_exit.outcome == Outcome.Lost
+    assert score(empty_exit) == 0
+    let carrying = step(step(a, Action.Salt), Action.Take)
+    assert score(carrying) == 0
+    assert score(step(carrying, Action.Exit)) == 1
+}
+
+test "recorded inputs replay exactly and branch without changing the original" {
+    let inputs = [Action.Attack, Action.Attack, Action.Take, Action.Exit]
+    let original = run(17, inputs)
+    assert original[3].state.outcome == Outcome.Lost
+    assert original[3].state.health == 0
+    assert original[3].score == 0
+    let saved = original.clone()
+    check_replay(original)
+    // Replay the recorded prefix, then replace only the second attack.
+    let fork = step(start(17), original[0].action)
+    assert fork == original[0].state
+    assert observe(fork) == original[0].view
+    assert score(fork) == original[0].score
+    let fork = step(fork, Action.Salt)
+    let fork = step(fork, inputs[2])
+    let fork = step(fork, inputs[3])
+    assert fork.outcome == Outcome.Won
+    assert fork.health == 6
+    assert score(fork) == 1
+    for i in 0..4 { assert original[i] == saved[i] }
 }
