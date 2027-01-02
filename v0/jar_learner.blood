@@ -1,0 +1,168 @@
+namespace v0
+
+// The first 17 outputs of the capacity initializer are the jar policy outputs.
+fn jar_scores(n: CapacityNet, x: [f64; 106]) -> [f64; 17] {
+    let scores: [f64; 17] = [0.0; 17]
+    if n.width == 0 {
+        for a in 0..17 { for i in 0..106 { scores[a] = scores[a] + n.linear[a * 106 + i] * x[i] } }
+    } else {
+        let h = capacity_hidden(n, x)
+        for a in 0..17 { for j in 0..n.width { scores[a] = scores[a] + n.output[a * n.width + j] * h[j] } }
+    }
+    scores
+}
+
+fn jar_choice(n: CapacityNet, x: [f64; 106]) -> u64 {
+    let scores = jar_scores(n, x)
+    let best: u64 = 0
+    for a in 0..17 {
+        if !capacity_finite(scores[a]) { return 17 }
+        if scores[a] > scores[best] { best = a }
+    }
+    best
+}
+
+fn jar_update(mut n: CapacityNet, e: VisitedExample) {
+    let scores = jar_scores(n, e.x)
+    for a in 0..17 { if !capacity_finite(scores[a]) { n.finite = false } }
+    if !n.finite { return }
+    if n.width == 0 {
+        for a in 0..17 { for i in 0..106 {
+            let k = a * 106 + i
+            n.linear[k] = n.linear[k] - 0.001 * (scores[a] - bit(a == e.action)) * e.x[i]
+            if !capacity_finite(n.linear[k]) { n.finite = false }
+        } }
+    } else {
+        let h = capacity_hidden(n, e.x)
+        let grad: [f64; 128] = [0.0; 128]
+        for a in 0..17 { for j in 0..n.width {
+            let k = a * n.width + j
+            let delta = scores[a] - bit(a == e.action)
+            grad[j] = grad[j] + delta * n.output[k]
+            n.output[k] = n.output[k] - 0.001 * delta * h[j]
+            if !capacity_finite(n.output[k]) { n.finite = false }
+        } }
+        for j in 0..n.width { if h[j] > 0.0 { for i in 0..106 {
+            let k = j * 106 + i
+            n.hidden[k] = n.hidden[k] - 0.001 * grad[j] * e.x[i]
+            if !capacity_finite(n.hidden[k]) { n.finite = false }
+        } } }
+    }
+}
+
+fn jar_train(width: u64, data: [VisitedExample]) -> CapacityNet {
+    let throws = Vec.new<VisitedExample>()
+    for e in data { if e.action != 0 { throws.push(e) } }
+    assert throws.len() > 0
+    let n = capacity_initial(width, 12345)
+    for _ in 0..3 {
+        let next: u64 = 0
+        for e in data { if e.action == 0 && n.finite {
+            jar_update(mut n, e)
+            if n.finite { jar_update(mut n, throws[next]) }
+            next = (next + 1) % throws.len()
+        } }
+    }
+    n
+}
+
+fn jar_examples(seed: u64) -> Vec<VisitedExample> {
+    let s = start(seed, Mode.Training)
+    let h = [observe(s)].to_vec()
+    let actions = Vec.new<Action>()
+    let data = Vec.new<VisitedExample>()
+    let teacher = newcomer()
+    while observe(s).outcome == Outcome.Playing {
+        let advised = expert(mut teacher, observe(s))
+        let a = if jar_label(advised) != 0 { advised } else { jar_pickup(h) }
+        if a != advised { teacher.plan = Vec.new<Action>(); teacher.done = 0 }
+        teacher.last = a
+        data.push(VisitedExample { x: visited_inputs(h, actions), action: jar_label(a) })
+        actions.push(a); s = step(s, a); h.push(observe(s))
+    }
+    data
+}
+
+fn jar_learned_action(label: u64, h: [View]) -> Action {
+    if label == 0 { jar_pickup(h) } else { choices()[label + 18] }
+}
+
+priv struct JarLearnedRun { result: Result, counts: [u64; 17], finite: bool }
+fn jar_learned_play(seed: u64, n: CapacityNet) -> JarLearnedRun {
+    let s = start(seed, Mode.Test)
+    let h = [observe(s)].to_vec()
+    let actions = Vec.new<Action>()
+    let counts: [u64; 17] = [0; 17]
+    let finite = true
+    while observe(s).outcome == Outcome.Playing && finite {
+        let label = jar_choice(n, visited_inputs(h, actions))
+        if label == 17 { finite = false } else {
+            counts[label] = counts[label] + 1
+            let a = jar_learned_action(label, h)
+            actions.push(a); s = step(s, a); h.push(observe(s))
+        }
+    }
+    let v = observe(s)
+    JarLearnedRun { result: Result { won: score(s), deaths: if v.health == 0 { 1 } else { 0 }, timeout: if v.health > 0 && v.outcome == Outcome.Lost { 1 } else { 0 }, turns: v.turns }, counts, finite }
+}
+
+test "jar learner maps labels and trains deterministically" {
+    let h = [observe(start(1000, Mode.Test))]
+    assert jar_learned_action(0, h) == jar_pickup(h)
+    for i in 1..17 { assert jar_label(jar_learned_action(i, h)) == i }
+    let x: [f64; 106] = [0.0; 106]
+    x[0] = 1.0
+    let data = [VisitedExample { x, action: 0 }, VisitedExample { x, action: 1 }]
+    for width in [0u64, 128] {
+        let a = jar_train(width, data)
+        let b = jar_train(width, data)
+        assert a.finite && b.finite && a.linear == b.linear && a.hidden == b.hidden && a.output == b.output
+        assert jar_choice(a, x) < 17
+    }
+}
+
+// Opt-in only: the teacher's positive-net prerequisite was measured first.
+pub fn measure_jar_learners() {
+    let data = Vec.new<VisitedExample>()
+    for index in 0..3096 {
+        let seed = if index < 1000 { index } else { index + 1000 }
+        for e in jar_examples(seed) { data.push(e) }
+    }
+    let continues: u64 = 0; let throws: u64 = 0
+    for e in data { if e.action == 0 { continues = continues + 1 } else { throws = throws + 1 } }
+    dbg(continues); dbg(throws)
+    for width in [0u64, 128] {
+        let n = jar_train(width, data)
+        dbg(width); dbg(n.finite)
+        if n.finite {
+            let matched: u64 = 0; let false_throws: u64 = 0; let finite = true
+            for e in data {
+                let label = jar_choice(n, e.x)
+                if label == 17 { finite = false }
+                else if e.action != 0 && label == e.action { matched = matched + 1 }
+                else if e.action == 0 && label != 0 { false_throws = false_throws + 1 }
+            }
+            dbg(finite); dbg(matched); dbg(false_throws)
+            if finite {
+                let total = Result { won: 0, deaths: 0, timeout: 0, turns: 0 }
+                let gains: [u64; 2] = [0; 2]; let losses: [u64; 2] = [0; 2]
+                let counts: [u64; 17] = [0; 17]
+                for seed in 1000..2000 {
+                    let run = jar_learned_play(seed, n)
+                    if !run.finite { finite = false } else {
+                        add(mut total, run.result)
+                        let controls = [pickup_run(seed, 0).result, pickup_run(seed, 1).result]
+                        for i in 0..2 {
+                            if run.result.won == 1 && controls[i].won == 0 { gains[i] = gains[i] + 1 }
+                            if run.result.won == 0 && controls[i].won == 1 { losses[i] = losses[i] + 1 }
+                        }
+                        for i in 0..17 { counts[i] = counts[i] + run.counts[i] }
+                    }
+                }
+                dbg(finite); dbg(total)
+                for i in 0..2 { dbg(i); dbg(gains[i]); dbg(losses[i]) }
+                for i in 0..17 { dbg(i); dbg(counts[i]) }
+            }
+        }
+    }
+}

@@ -6,7 +6,11 @@ fn jar_pickup(history: [View]) -> Action {
     let held = v.salt_carried + v.jars_carried.oil + v.jars_carried.water + v.jars_carried.fire + v.jars_carried.lightning
         + (if v.relic_carried { 1 } else { 0 }) + (if v.metal_carried { 1 } else { 0 })
         + (if v.meat_carried { 1 } else { 0 }) + (if v.potion_carried { 1 } else { 0 }) + (if v.lamp_carried { 1 } else { 0 })
-    if v.jar_here != .None && !v.relic_here && held < 3 { Action.Take } else { explore(history) }
+    if held >= 3 && !v.relic_here {
+        let routing = history.to_vec()
+        routing[history.len() - 1].salt_here = false
+        explore(routing)
+    } else if v.jar_here != .None && !v.relic_here && held < 3 { Action.Take } else { explore(history) }
 }
 
 fn jar_total(v: View) -> u64 {
@@ -60,6 +64,23 @@ test "jar pickup leaves a relic slot on fixed history" {
     assert jar_pickup(h) == Action.Take
     s = step(s, jar_pickup(h))
     assert observe(s).relic_carried && observe(s).jars_carried.oil == 1
+
+    // A full pack on salt must route away rather than waste every turn taking.
+    s.relic = 99
+    s.carried = false
+    s.salt = 2
+    s.jars.oil = 2
+    s.rooms[s.room].salt = true
+    let full = [observe(s)].to_vec()
+    let action = jar_pickup(full)
+    assert action == Action.North || action == Action.East || action == Action.South || action == Action.West
+    assert explore(full) == Action.Take
+    s.salt = 1
+    let three = [observe(s)].to_vec()
+    assert jar_pickup(three) != Action.Take
+    s.relic = s.room
+    let relic = [observe(s)].to_vec()
+    assert jar_pickup(relic) == Action.Take
 }
 
 test "jar pickup teacher throws on fixed starts" {
