@@ -1,0 +1,201 @@
+namespace v0
+
+// A deliberately small single-layer neural classifier. Inputs are made exclusively
+// from the observed history; labels are expert actions on training-mode games.
+@derive(Copy)
+priv struct Example { x: [f64; 28], action: u64 }
+priv struct Net { w: [f64; 1428] }
+
+fn choices() -> [Action; 51] {
+    [Action.North, Action.East, Action.South, Action.West, Action.Take, Action.Wait, Action.Attack,
+     Action.SaltNorth, Action.SaltEast, Action.SaltSouth, Action.SaltWest,
+     Action.ThrowNorth, Action.ThrowEast, Action.ThrowSouth, Action.ThrowWest,
+     Action.UseJar { jar: Jar.Oil }, Action.UseJar { jar: Jar.Water }, Action.UseJar { jar: Jar.Fire }, Action.UseJar { jar: Jar.Lightning },
+     Action.ThrowJar { jar: Jar.Oil, side: Side.North }, Action.ThrowJar { jar: Jar.Oil, side: Side.East }, Action.ThrowJar { jar: Jar.Oil, side: Side.South }, Action.ThrowJar { jar: Jar.Oil, side: Side.West },
+     Action.ThrowJar { jar: Jar.Water, side: Side.North }, Action.ThrowJar { jar: Jar.Water, side: Side.East }, Action.ThrowJar { jar: Jar.Water, side: Side.South }, Action.ThrowJar { jar: Jar.Water, side: Side.West },
+     Action.ThrowJar { jar: Jar.Fire, side: Side.North }, Action.ThrowJar { jar: Jar.Fire, side: Side.East }, Action.ThrowJar { jar: Jar.Fire, side: Side.South }, Action.ThrowJar { jar: Jar.Fire, side: Side.West },
+     Action.ThrowJar { jar: Jar.Lightning, side: Side.North }, Action.ThrowJar { jar: Jar.Lightning, side: Side.East }, Action.ThrowJar { jar: Jar.Lightning, side: Side.South }, Action.ThrowJar { jar: Jar.Lightning, side: Side.West },
+     Action.UseThing { thing: Thing.Meat }, Action.UseThing { thing: Thing.Potion }, Action.UseThing { thing: Thing.Lamp },
+     Action.ThrowThing { thing: Thing.Meat, side: Side.North }, Action.ThrowThing { thing: Thing.Meat, side: Side.East }, Action.ThrowThing { thing: Thing.Meat, side: Side.South }, Action.ThrowThing { thing: Thing.Meat, side: Side.West },
+     Action.ThrowThing { thing: Thing.Potion, side: Side.North }, Action.ThrowThing { thing: Thing.Potion, side: Side.East }, Action.ThrowThing { thing: Thing.Potion, side: Side.South }, Action.ThrowThing { thing: Thing.Potion, side: Side.West },
+     Action.ThrowThing { thing: Thing.Lamp, side: Side.North }, Action.ThrowThing { thing: Thing.Lamp, side: Side.East }, Action.ThrowThing { thing: Thing.Lamp, side: Side.South }, Action.ThrowThing { thing: Thing.Lamp, side: Side.West }, Action.Read]
+}
+
+fn bit(b: bool) -> f64 { if b { 1.0 } else { 0.0 } }
+fn inputs(history: [View]) -> [f64; 28] {
+    let x: [f64; 28] = [0.0; 28]
+    let v = history[history.len() - 1]
+    x[0] = 1.0
+    for d in 0..4 {
+        x[1 + d] = bit(has_exit(v.exits, d))
+        x[5 + d] = bit(first_seen(history, v.east + dx(d), v.north + dy(d)) < history.len())
+        x[9 + d] = bit(homeward(history) == d)
+    }
+    x[13] = bit(v.relic_here); x[14] = bit(v.relic_carried)
+    x[15] = bit(v.salt_here); x[16] = v.salt_carried.to_f64() / 4.0
+    x[17] = v.ghosts_asleep.to_f64() / 2.0; x[18] = v.ghosts_awake.to_f64() / 2.0
+    x[19] = bit(v.beast != .None); x[20] = bit(v.guard != .None)
+    x[21] = v.health.to_f64() / 10.0; x[22] = v.turns.to_f64() / 300.0
+    x[23] = bit(v.potion_here); x[24] = bit(v.potion_carried)
+    x[25] = bit(v.jar_here != .None); x[26] = bit(v.metal_carried); x[27] = bit(v.burning)
+    x
+}
+
+@overflow(wrap)
+fn initial(seed: u64) -> Net {
+    let n = Net { w: [0.0; 1428] }
+    let r = seed
+    for i in 0..1428 {
+        r = r * 6364136223846793005 + 1442695040888963407
+        n.w[i] = ((r >> 32) % 2001).to_f64() / 100000.0 - 0.01
+    }
+    n
+}
+fn scores(n: Net, x: [f64; 28]) -> [f64; 51] {
+    let out: [f64; 51] = [0.0; 51]
+    for a in 0..51 { for i in 0..28 { out[a] = out[a] + n.w[a * 28 + i] * x[i] } }
+    out
+}
+fn select(n: Net, history: [View]) -> Action {
+    let s = scores(n, inputs(history))
+    let best = 0
+    for a in 1..51 { if s[a] > s[best] { best = a } }
+    choices()[best]
+}
+fn loss(n: Net, e: Example) -> f64 {
+    let s = scores(n, e.x)
+    let sum = 0.0
+    for a in 0..51 { let delta = s[a] - bit(a == e.action); sum = sum + delta * delta }
+    sum / 2.0
+}
+fn update(mut n: Net, e: Example) {
+    let s = scores(n, e.x)
+    for a in 0..51 {
+        let delta = s[a] - bit(a == e.action)
+        for i in 0..28 { n.w[a * 28 + i] = n.w[a * 28 + i] - 0.01 * delta * e.x[i] }
+    }
+}
+fn training_end() -> u64 { 64 }
+fn first_test() -> u64 { 20000 }
+fn second_test() -> u64 { 21000 }
+fn demonstrations() -> Vec<Example> {
+    let data = Vec.new<Example>()
+    let actions = choices()
+    for seed in 0..training_end() {
+        let s = start(seed, Mode.Training)
+        let history = [observe(s)].to_vec()
+        let e = newcomer()
+        while observe(s).outcome == Outcome.Playing {
+            let a = expert(mut e, observe(s))
+            for i in 0..51 { if actions[i] == a { data.push(Example { x: inputs(history), action: i }) } }
+            s = step(s, a)
+            history.push(observe(s))
+        }
+    }
+    data
+}
+fn train(data: [Example]) -> Net {
+    let n = initial(12345)
+    for _ in 0..3 { for e in data { update(mut n, e) } }
+    n
+}
+
+@derive(Copy, Eq, Show)
+priv struct Result { won: u64, deaths: u64, timeout: u64, turns: u64 }
+fn play_net(seed: u64, n: Net) -> (Result, Vec<Action>) {
+    let s = start(seed, Mode.Test)
+    let h = [observe(s)].to_vec()
+    let actions = Vec.new<Action>()
+    while observe(s).outcome == Outcome.Playing {
+        let a = select(n, h)
+        actions.push(a); s = step(s, a); h.push(observe(s))
+    }
+    let v = observe(s)
+    (Result { won: score(s), deaths: if v.health == 0 { 1 } else { 0 }, timeout: if v.health > 0 && v.outcome == Outcome.Lost { 1 } else { 0 }, turns: v.turns }, actions)
+}
+fn from_frames(frames: [Frame]) -> Result {
+    let f = frames[frames.len() - 1]
+    Result { won: f.score, deaths: if f.view.health == 0 { 1 } else { 0 }, timeout: if f.view.health > 0 && f.view.outcome == Outcome.Lost { 1 } else { 0 }, turns: f.view.turns }
+}
+fn add(mut a: Result, b: Result) { a.won = a.won + b.won; a.deaths = a.deaths + b.deaths; a.timeout = a.timeout + b.timeout; a.turns = a.turns + b.turns }
+
+// The tests check visible policy inputs and actual learning, rather than an oracle
+// derived from the implementation's predictions.
+test "imitation fixture learns reproducibly from observations" {
+    let h = [observe(start(0, Mode.Training))].to_vec()
+    let e = Example { x: inputs(h), action: 4 }
+    let a = initial(12345); let b = initial(12345)
+    let before = loss(a, e)
+    update(mut a, e); update(mut b, e)
+    assert loss(a, e) < before
+    assert a.w == b.w
+    let trained_a = train([e]); let trained_b = train([e])
+    assert trained_a.w == trained_b.w
+    assert choices().len() == 51
+    // These states differ in hidden mode and withheld ingredients; the policy must
+    // produce the same decision whenever their visible observations coincide.
+    let matched = false
+    for seed in 0..64 {
+        let a = start(seed, Mode.Training); let b = start(seed, Mode.Test)
+        if observe(a) == observe(b) {
+            assert a != b
+            let ha = [observe(a)]; let hb = [observe(b)]
+            assert inputs(ha) == inputs(hb)
+            assert select(trained_a, ha) == select(trained_a, hb)
+            matched = true
+        }
+    }
+    assert matched
+    // Data collection is exactly 0..64 in training mode; evaluation is 20000..22000.
+    assert training_end() <= first_test() && first_test() + 1000 == second_test() && second_test() + 1000 == 22000
+}
+
+test "imitation frozen paired experiment and replay" {
+    let data = demonstrations()
+    let trained = train(data)
+    let repeat = train(data)
+    assert trained.w == repeat.w
+    let untrained = initial(12345)
+    dbg(data.len())
+    for first in [first_test(), second_test()] {
+        let totals = [Result { won: 0, deaths: 0, timeout: 0, turns: 0 }; 5]
+        let paired: [u64; 4] = [0; 4]
+        let reverse: [u64; 4] = [0; 4]
+        for seed in first..first + 1000 {
+            let u = play_net(seed, untrained).0
+            let t = play_net(seed, trained).0
+            let i = from_frames(play(seed, Mode.Test, Script.Ignore))
+            let b = from_frames(play(seed, Mode.Test, Script.Brute))
+            let e = from_frames(play(seed, Mode.Test, Script.Expert))
+            let runs = [u, t, i, b, e]
+            for j in 0..5 { add(mut totals[j], runs[j]) }
+            for j in 0..4 {
+                if t.won == 1 && runs[if j == 0 { 0 } else { j + 1 }].won == 0 { paired[j] = paired[j] + 1 }
+                if t.won == 0 && runs[if j == 0 { 0 } else { j + 1 }].won == 1 { reverse[j] = reverse[j] + 1 }
+            }
+        }
+        dbg(first)
+        for j in 0..5 { dbg(totals[j]) }
+        for j in 0..4 { dbg(paired[j]); dbg(reverse[j]) }
+    }
+    let trajectory = play_net(20000, trained)
+    let replay = run(20000, Mode.Test, trajectory.1)
+    assert from_frames(replay) == trajectory.0
+    let state = start(20000, Mode.Test)
+    for j in 0..trajectory.1.len() {
+        state = step(state, trajectory.1[j])
+        assert replay[j].state == state && replay[j].view == observe(state) && replay[j].score == score(state)
+    }
+    dbg(trajectory.1); dbg(trajectory.0)
+    // Report the first death in the first fixed set, without selecting a new policy.
+    for seed in first_test()..first_test() + 1000 {
+        let failed = play_net(seed, trained)
+        if failed.0.deaths == 1 {
+            dbg(seed)
+            let frames = run(seed, Mode.Test, failed.1)
+            for f in frames { dbg(f.action); dbg(f.view.health) }
+            dbg(failed.0)
+            break
+        }
+    }
+}
