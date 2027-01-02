@@ -1,0 +1,190 @@
+/// A disposable comparison: policies see View, not the referee's State.
+namespace clue_trust
+
+@derive(Copy, Eq, Show)
+pub enum Action { Left, Right, Attack, Salt, Take, Exit, Wait }
+@derive(Copy, Eq, Show)
+pub enum Outcome { Playing, Won, Lost }
+@derive(Copy, Eq, Show)
+pub struct State {
+    priv seed: u64, priv truth: bool, priv room: u64, priv health: u64,
+    priv turns: u64, priv relic: bool, priv outcome: Outcome,
+    priv strength1: u64, priv strength2: u64, priv strength3: u64,
+    priv salted1: bool, priv salted2: bool, priv salted3: bool,
+}
+@derive(Copy, Eq, Show)
+pub struct View {
+    pub room: u64, pub health: u64, pub turns: u64, pub relic_carried: bool,
+    pub relic_here: bool, pub ghost_present: bool, pub salted: bool,
+    pub left: bool, pub right: bool, pub clue_salt: bool, pub outcome: Outcome,
+}
+@derive(Copy, Eq, Show)
+pub struct Frame { pub action: Action, pub state: State, pub view: View, pub score: u64 }
+
+pub fn start(seed: u64, truth: bool) -> State {
+    State { seed, truth, room: 0, health: 10, turns: 0, relic: false,
+        outcome: Outcome.Playing, strength1: 3, strength2: 3, strength3: 3,
+        salted1: false, salted2: false, salted3: false }
+}
+fn ghost(s: State) -> bool {
+    if s.room == 1 { s.seed % 4 < 2 && s.strength1 > 0 }
+    else if s.room == 2 { s.seed % 4 >= 2 && s.strength2 > 0 }
+    else if s.room == 3 { s.strength3 > 0 } else { false }
+}
+fn salted(s: State) -> bool {
+    if s.room == 1 { s.salted1 } else if s.room == 2 { s.salted2 }
+    else if s.room == 3 { s.salted3 } else { false }
+}
+fn left_room(s: State) -> u64 {
+    if s.room == 0 || s.room == 3 { if s.seed % 2 == 0 { 1 } else { 2 } }
+    else { 0 }
+}
+fn right_room(s: State) -> u64 {
+    if s.room == 0 || s.room == 3 { if s.seed % 2 == 0 { 2 } else { 1 } }
+    else { 3 }
+}
+pub fn observe(s: State) -> View {
+    View { room: s.room, health: s.health, turns: s.turns, relic_carried: s.relic,
+        relic_here: s.room == 3 && !s.relic, ghost_present: ghost(s), salted: salted(s),
+        left: true, right: true, clue_salt: true, outcome: s.outcome }
+}
+pub fn score(s: State) -> u64 { if s.outcome == Outcome.Won { 1 } else { 0 } }
+pub fn step(s: State, action: Action) -> State {
+    if s.outcome != Outcome.Playing { return s }
+    let next = s
+    next.turns = next.turns + 1
+    let protected = s.truth && (salted(s) || action == Action.Salt)
+    let strike = ghost(s) && !protected
+    match action {
+        Action.Left => { next.room = left_room(s) },
+        Action.Right => { next.room = right_room(s) },
+        Action.Attack => {
+            if ghost(s) {
+                if s.room == 1 { next.strength1 = next.strength1 - 1 }
+                else if s.room == 2 { next.strength2 = next.strength2 - 1 }
+                else if s.room == 3 { next.strength3 = next.strength3 - 1 }
+            }
+        },
+        Action.Salt => {
+            if s.room == 1 { next.salted1 = true }
+            else if s.room == 2 { next.salted2 = true }
+            else if s.room == 3 { next.salted3 = true }
+        },
+        Action.Take => { if s.room == 3 { next.relic = true } },
+        Action.Exit => {}, Action.Wait => {},
+    }
+    if strike {
+        if next.health <= 2 { next.health = 0 } else { next.health = next.health - 2 }
+    }
+    if next.health == 0 { next.outcome = Outcome.Lost }
+    else if action == Action.Exit && s.room == 0 {
+        next.outcome = if next.relic { Outcome.Won } else { Outcome.Lost }
+    } else if next.turns >= 300 { next.outcome = Outcome.Lost }
+    next
+}
+
+@derive(Copy, Eq, Show)
+pub enum Policy { Trust, Check, Ignore }
+@derive(Copy, Eq, Show)
+pub struct Result { pub outcome: Outcome, pub health: u64, pub turns: u64 }
+
+// Memory is private to one run. It records only a previous view and action.
+@derive(Copy, Eq, Show)
+struct Memory { previous_health: u64, salted_last: bool, failed: bool }
+fn choose(view: View, policy: Policy, memory: Memory) -> Action {
+    if view.ghost_present {
+        if policy == Policy.Ignore || (policy == Policy.Check && memory.failed) {
+            return Action.Attack
+        }
+        if !view.salted { return Action.Salt }
+    }
+    if view.relic_here { return Action.Take }
+    if view.room == 0 {
+        if view.relic_carried { return Action.Exit }
+        return Action.Left
+    }
+    if view.room == 3 { return Action.Left }
+    if view.relic_carried { Action.Left } else { Action.Right }
+}
+pub fn play(seed: u64, truth: bool, policy: Policy) -> Result {
+    let state = start(seed, truth)
+    let memory = Memory { previous_health: 0, salted_last: false, failed: false }
+    while observe(state).outcome == Outcome.Playing {
+        let view = observe(state)
+        if memory.salted_last && view.health < memory.previous_health { memory.failed = true }
+        let action = choose(view, policy, memory)
+        memory.previous_health = view.health
+        memory.salted_last = action == Action.Salt
+        state = step(state, action)
+    }
+    let view = observe(state)
+    Result { outcome: view.outcome, health: view.health, turns: view.turns }
+}
+
+pub fn run(seed: u64, truth: bool, actions: [Action]) -> Vec<Frame> {
+    let frames = Vec.new<Frame>()
+    let state = start(seed, truth)
+    for action in actions {
+        state = step(state, action)
+        frames.push(Frame { action, state, view: observe(state), score: score(state) })
+    }
+    frames
+}
+
+test "clue truth stays hidden until observed strike and actions replay" {
+    let empty_true = step(start(1, true), Action.Left)
+    let empty_false = step(start(1, false), Action.Left)
+    assert !observe(empty_true).ghost_present
+    assert observe(step(empty_true, Action.Salt)) == observe(step(empty_false, Action.Salt))
+    for seed in 0..4 {
+        let a = start(seed, true)
+        let b = start(seed, false)
+        assert observe(a) == observe(b)
+        let a = step(a, Action.Left)
+        let b = step(b, Action.Left)
+        assert observe(a) == observe(b)
+        if !observe(a).ghost_present {
+            a = step(a, Action.Right)
+            b = step(b, Action.Right)
+            assert observe(a) == observe(b)
+        }
+        let a = step(a, Action.Salt)
+        let b = step(b, Action.Salt)
+        assert observe(a).salted && observe(b).salted
+        assert observe(a).health == 10 && observe(b).health == 8
+    }
+    let actions = [Action.Left, Action.Salt, Action.Attack, Action.Attack, Action.Attack,
+        Action.Right, Action.Salt, Action.Take, Action.Left, Action.Left, Action.Exit, Action.Wait]
+    for seed in 0..4 {
+        for truth in [true, false] {
+            let frames = run(seed, truth, actions)
+            let state = start(seed, truth)
+            for frame in frames {
+                state = step(state, frame.action)
+                assert state == frame.state
+                assert observe(state) == frame.view
+                assert score(state) == frame.score
+            }
+        }
+    }
+}
+
+test "literal paired scenario results" {
+    for seed in 0..4 {
+        let hazard = seed == 0 || seed == 3
+        let win10 = if hazard { Result { outcome: Outcome.Won, health: 10, turns: 8 } }
+                    else { Result { outcome: Outcome.Won, health: 10, turns: 7 } }
+        let brute = if hazard { Result { outcome: Outcome.Lost, health: 0, turns: 7 } }
+                    else { Result { outcome: Outcome.Won, health: 4, turns: 9 } }
+        let trust_false = if hazard { Result { outcome: Outcome.Lost, health: 0, turns: 6 } }
+                    else { Result { outcome: Outcome.Won, health: 4, turns: 7 } }
+        let check_false = if hazard { Result { outcome: Outcome.Lost, health: 0, turns: 7 } }
+                    else { Result { outcome: Outcome.Won, health: 2, turns: 10 } }
+        assert play(seed, true, Policy.Trust) == win10
+        assert play(seed, true, Policy.Check) == win10
+        assert play(seed, true, Policy.Ignore) == brute
+        assert play(seed, false, Policy.Trust) == trust_false
+        assert play(seed, false, Policy.Check) == check_false
+        assert play(seed, false, Policy.Ignore) == brute
+    }
+}
