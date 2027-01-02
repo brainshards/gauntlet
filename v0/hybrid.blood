@@ -1,0 +1,125 @@
+namespace v0
+
+// Outputs: continue, followed by choices()[4..51] in their existing order.
+priv struct HybridNet { w: [f64; 5088] }
+priv struct HybridRun { result: Result, counts: [u64; 48] }
+
+fn hybrid_label(a: Action) -> u64 {
+    let i = ladder_label(a)
+    assert i < 51
+    if i < 4 { 0 } else { i - 3 }
+}
+fn hybrid_action(label: u64, h: [View]) -> Action {
+    assert label < 48
+    if label == 0 { explore(h) } else { choices()[label + 3] }
+}
+fn hybrid_scores(n: HybridNet, x: [f64; 106]) -> [f64; 48] {
+    let s: [f64; 48] = [0.0; 48]
+    for a in 0..48 { for i in 0..106 { s[a] = s[a] + n.w[a * 106 + i] * x[i] } }
+    s
+}
+fn hybrid_select(n: HybridNet, h: [View], actions: [Action]) -> u64 {
+    let s = hybrid_scores(n, visited_inputs(h, actions))
+    let best = 0
+    for a in 1..48 { if s[a] > s[best] { best = a } }
+    best
+}
+fn hybrid_train() -> HybridNet {
+    let data = Vec.new<VisitedExample>()
+    for seed in 0..64 {
+        let s = start(seed, Mode.Training)
+        let h = [observe(s)].to_vec()
+        let actions = Vec.new<Action>()
+        let e = newcomer()
+        while observe(s).outcome == Outcome.Playing {
+            let a = expert(mut e, observe(s))
+            data.push(VisitedExample { x: visited_inputs(h, actions), action: hybrid_label(a) })
+            actions.push(a); s = step(s, a); h.push(observe(s))
+        }
+    }
+    let initial = visited_initial()
+    let n = HybridNet { w: [0.0; 5088] }
+    for i in 0..5088 { n.w[i] = initial.w[i] }
+    for _ in 0..3 { for e in data {
+        let s = hybrid_scores(n, e.x)
+        for a in 0..48 {
+            let delta = s[a] - bit(a == e.action)
+            for i in 0..106 { n.w[a * 106 + i] = n.w[a * 106 + i] - 0.01 * delta * e.x[i] }
+        }
+    } }
+    n
+}
+fn hybrid_play(seed: u64, n: HybridNet, forced: bool) -> HybridRun {
+    let s = start(seed, Mode.Test)
+    let h = [observe(s)].to_vec()
+    let actions = Vec.new<Action>()
+    let counts: [u64; 48] = [0; 48]
+    while observe(s).outcome == Outcome.Playing {
+        let label = if forced { 0 } else { hybrid_select(n, h, actions) }
+        counts[label] = counts[label] + 1
+        let a = hybrid_action(label, h)
+        actions.push(a); s = step(s, a); h.push(observe(s))
+    }
+    let v = observe(s)
+    HybridRun { result: Result { won: score(s), deaths: if v.health == 0 { 1 } else { 0 }, timeout: if v.health > 0 && v.outcome == Outcome.Lost { 1 } else { 0 }, turns: v.turns }, counts }
+}
+
+test "hybrid mapping and actual actions" {
+    for i in 0..4 { assert hybrid_label(choices()[i]) == 0 }
+    for i in 4..51 { assert hybrid_label(choices()[i]) == i - 3 }
+    let s = start(0, Mode.Test)
+    let h = [observe(s)].to_vec()
+    assert hybrid_action(0, h) == explore(h)
+    for i in 1..48 { assert hybrid_action(i, h) == choices()[i + 3] }
+    assert hybrid_action(1, h) == Action.Take
+    assert hybrid_action(3, h) == Action.Attack
+    let n = HybridNet { w: [0.0; 5088] }
+    n.w[3 * 106] = 1.0
+    assert hybrid_select(n, h, []) == 3
+    let a = hybrid_action(hybrid_select(n, h, []), h)
+    assert a == Action.Attack
+    let after = step(s, a)
+    assert observe(after) == observe(step(s, Action.Attack))
+    let first = hybrid_play(1000, n, false)
+    let again = hybrid_play(1000, n, false)
+    assert first.result == again.result && first.counts == again.counts
+    assert first.counts[3] == first.result.turns
+    let manual = start(1000, Mode.Test)
+    while observe(manual).outcome == Outcome.Playing { manual = step(manual, Action.Attack) }
+    assert first.result.won == score(manual)
+    assert first.result.turns == observe(manual).turns && first.result.deaths == if observe(manual).health == 0 { 1 } else { 0 }
+}
+
+test "hybrid paired development diagnostic" {
+    let n = hybrid_train()
+    let control = visited_train()
+    let totals: [Result; 4] = [Result { won: 0, deaths: 0, timeout: 0, turns: 0 }; 4]
+    let paired: [u64; 6] = [0; 6]
+    let counts: [u64; 48] = [0; 48]
+    for seed in 1000..2000 {
+        let hybrid = hybrid_play(seed, n, false)
+        let forced = hybrid_play(seed, n, true)
+        let trace = play(seed, Mode.Test, Script.Ignore)
+        let h = [observe(start(seed, Mode.Test))].to_vec()
+        for frame in trace {
+            assert hybrid_action(0, h) == frame.action
+            h.push(frame.view)
+        }
+        let ignore = from_frames(trace)
+        let visited = visited_play(seed, control).result
+        assert forced.result == ignore
+        add(mut totals[0], hybrid.result); add(mut totals[1], forced.result)
+        add(mut totals[2], ignore); add(mut totals[3], visited)
+        for i in 0..48 { counts[i] = counts[i] + hybrid.counts[i] }
+        let others = [forced.result, ignore, visited]
+        for i in 0..3 {
+            if hybrid.result.won == 1 && others[i].won == 0 { paired[i * 2] = paired[i * 2] + 1 }
+            if hybrid.result.won == 0 && others[i].won == 1 { paired[i * 2 + 1] = paired[i * 2 + 1] + 1 }
+        }
+    }
+    assert totals[1].won == 599 && totals[1].deaths == 401 && totals[1].timeout == 0
+    assert totals[3].won == 410 && totals[3].deaths == 312 && totals[3].timeout == 278
+    for i in 0..4 { dbg(totals[i]) }
+    for i in 0..6 { dbg(paired[i]) }
+    for i in 0..48 { dbg(counts[i]) }
+}
