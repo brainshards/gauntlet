@@ -1,10 +1,14 @@
 /// V0 of the game, first slice: fetch the relic from a ten-room grid and bring it
-/// home. No hazards or words yet. State and frames belong to the referee; a player
+/// home past ghosts, with a little salt to stop them. No words yet. State and frames belong to the referee; a player
 /// receives only Views.
 namespace v0
 
 @derive(Copy, Eq, Show)
-pub enum Action { North, East, South, West, Take, Wait }
+pub enum Action {
+    North, East, South, West, Take, Wait, Attack,
+    /// Lay one portion of salt across that doorway of the current room.
+    SaltNorth, SaltEast, SaltSouth, SaltWest,
+}
 @derive(Copy, Eq, Show)
 pub enum Outcome { Playing, Won, Lost }
 
@@ -12,13 +16,17 @@ pub enum Outcome { Playing, Won, Lost }
 pub struct Exits { pub north: bool, pub east: bool, pub south: bool, pub west: bool }
 
 @derive(Copy, Eq, Show)
-priv struct Room { x: i64, y: i64, exits: Exits }
+priv struct Room { x: i64, y: i64, exits: Exits, salted: Exits, salt: bool }
+
+// A ghost with no strength left is gone.
+@derive(Copy, Eq, Show)
+priv struct Ghost { room: u64, strength: u64, awake: bool }
 
 @derive(Copy, Eq, Show)
 pub struct State {
     priv rooms: [Room; 10], priv entrance: u64, priv relic: u64,
-    priv room: u64, priv health: u64, priv turns: u64,
-    priv carried: bool, priv outcome: Outcome,
+    priv ghosts: [Ghost; 2], priv room: u64, priv health: u64, priv turns: u64,
+    priv carried: bool, priv salt: u64, priv outcome: Outcome,
 }
 
 /// What a player sees. `east` and `north` count rooms from the entrance, which a
@@ -26,8 +34,10 @@ pub struct State {
 /// anything about the rooms not yet seen.
 @derive(Copy, Eq, Show)
 pub struct View {
-    pub east: i64, pub north: i64, pub exits: Exits, pub relic_here: bool,
-    pub relic_carried: bool, pub health: u64, pub turns: u64, pub outcome: Outcome,
+    pub east: i64, pub north: i64, pub exits: Exits, pub salted: Exits,
+    pub relic_here: bool, pub salt_here: bool,
+    pub ghosts_asleep: u64, pub ghosts_awake: u64,
+    pub relic_carried: bool, pub salt_carried: u64, pub health: u64, pub turns: u64, pub outcome: Outcome,
 }
 
 @derive(Copy, Eq, Show)
@@ -61,24 +71,33 @@ fn room_at(rooms: [Room; 10], count: u64, x: i64, y: i64) -> u64 {
     count
 }
 
-fn open_exit(mut room: Room, direction: u64) {
-    if direction == 0 { room.exits.north = true }
-    else if direction == 1 { room.exits.east = true }
-    else if direction == 2 { room.exits.south = true }
-    else { room.exits.west = true }
+fn mark(mut e: Exits, direction: u64) {
+    if direction == 0 { e.north = true }
+    else if direction == 1 { e.east = true }
+    else if direction == 2 { e.south = true }
+    else { e.west = true }
 }
 
 fn connect(mut rooms: [Room; 10], a: u64, b: u64, direction: u64) {
-    open_exit(mut rooms[a], direction)
-    open_exit(mut rooms[b], (direction + 2) % 4)
+    mark(mut rooms[a].exits, direction)
+    mark(mut rooms[b].exits, (direction + 2) % 4)
+}
+
+// A random room not yet taken, which it then takes.
+fn place(mut rng: Rng, mut taken: [bool; 10]) -> u64 {
+    let room = draw(mut rng, 10)
+    while taken[room] { room = draw(mut rng, 10) }
+    taken[room] = true
+    room
 }
 
 /// Grow ten joined rooms inside a five-by-five grid, then open about a quarter of
-/// the remaining walls between neighbours so that some dungeons have loops.
+/// the remaining walls between neighbours so that some dungeons have loops. Relic,
+/// salt and ghosts are placed last, in that order.
 pub fn start(seed: u64) -> State {
     let rng = Rng { state: seed }
     let closed = Exits { north: false, east: false, south: false, west: false }
-    let rooms: [Room; 10] = [Room { x: 0, y: 0, exits: closed }; 10]
+    let rooms: [Room; 10] = [Room { x: 0, y: 0, exits: closed, salted: closed, salt: false }; 10]
     rooms[0].x = draw(mut rng, 5).to_i64()
     rooms[0].y = draw(mut rng, 5).to_i64()
     for count in 1..10 {
@@ -109,15 +128,31 @@ pub fn start(seed: u64) -> State {
     }
     let entrance = draw(mut rng, 10)
     let relic = (entrance + 1 + draw(mut rng, 9)) % 10
-    State { rooms, entrance, relic, room: entrance, health: 10, turns: 0,
-        carried: false, outcome: Outcome.Playing }
+    let taken: [bool; 10] = [false; 10]
+    taken[entrance] = true
+    let haunted = taken
+    taken[relic] = true
+    for _ in 0..4 { rooms[place(mut rng, mut taken)].salt = true }
+    let ghosts: [Ghost; 2] = [Ghost { room: 0, strength: 3, awake: false }; 2]
+    for i in 0..2 { ghosts[i].room = place(mut rng, mut haunted) }
+    State { rooms, entrance, relic, ghosts, room: entrance, health: 10, turns: 0,
+        carried: false, salt: 0, outcome: Outcome.Playing }
 }
 
 pub fn observe(s: State) -> View {
     let here = s.rooms[s.room]
     let home = s.rooms[s.entrance]
-    View { east: here.x - home.x, north: here.y - home.y, exits: here.exits,
-        relic_here: s.room == s.relic && !s.carried, relic_carried: s.carried,
+    let asleep: u64 = 0
+    let awake: u64 = 0
+    for ghost in s.ghosts {
+        if ghost.room == s.room && ghost.strength > 0 {
+            if ghost.awake { awake = awake + 1 } else { asleep = asleep + 1 }
+        }
+    }
+    View { east: here.x - home.x, north: here.y - home.y, exits: here.exits, salted: here.salted,
+        relic_here: s.room == s.relic && !s.carried, salt_here: here.salt,
+        ghosts_asleep: asleep, ghosts_awake: awake,
+        relic_carried: s.carried, salt_carried: s.salt,
         health: s.health, turns: s.turns, outcome: s.outcome }
 }
 
@@ -129,8 +164,71 @@ fn walk(s: State, direction: u64) -> u64 {
     room_at(s.rooms, 10, here.x + dx(direction), here.y + dy(direction))
 }
 
-/// Every action costs a turn, even one with no effect. Reaching the entrance alive
-/// with the relic wins, on turn 300 too; otherwise turn 300 loses.
+// Relic and salt share four slots, one each.
+fn take(mut s: State) {
+    if s.salt + (if s.carried { 1 } else { 0 }) >= 4 { return }
+    if s.room == s.relic && !s.carried {
+        s.carried = true
+        for i in 0..2 { s.ghosts[i].awake = true }
+    } else if s.rooms[s.room].salt {
+        s.rooms[s.room].salt = false
+        s.salt = s.salt + 1
+    }
+}
+
+fn attack(mut s: State) {
+    for i in 0..2 {
+        if s.ghosts[i].room == s.room && s.ghosts[i].strength > 0 {
+            s.ghosts[i].awake = true
+            s.ghosts[i].strength = s.ghosts[i].strength - 1
+            return
+        }
+    }
+}
+
+// The line is the same seen from either room, so both sides are marked.
+fn lay_salt(mut s: State, direction: u64) {
+    let here = s.rooms[s.room]
+    if s.salt == 0 || !has_exit(here.exits, direction) || has_exit(here.salted, direction) { return }
+    s.salt = s.salt - 1
+    let other = walk(s, direction)
+    mark(mut s.rooms[s.room].salted, direction)
+    mark(mut s.rooms[other].salted, (direction + 2) % 4)
+}
+
+// The room a ghost reaches through a doorway, or 10 for a wall or a salted one.
+fn ghost_way(rooms: [Room; 10], from: u64, direction: u64) -> u64 {
+    let here = rooms[from]
+    if !has_exit(here.exits, direction) || has_exit(here.salted, direction) { return 10 }
+    room_at(rooms, 10, here.x + dx(direction), here.y + dy(direction))
+}
+
+// The next room on a ghost's shortest unsalted route, or `from` when there is none.
+fn ghost_step(rooms: [Room; 10], from: u64, target: u64) -> u64 {
+    // Spread out from the target one room at a time until `from` is next to it.
+    let near: [bool; 10] = [false; 10]
+    near[target] = true
+    for _ in 0..10 {
+        for d in 0..4 {
+            let other = ghost_way(rooms, from, d)
+            if other < 10 && near[other] { return other }
+        }
+        let wider = near
+        for i in 0..10 {
+            for d in 0..4 {
+                let other = ghost_way(rooms, i, d)
+                if other < 10 && near[other] { wider[i] = true }
+            }
+        }
+        near = wider
+    }
+    from
+}
+
+/// Every action costs a turn, even one with no effect. Awake ghosts that began the
+/// turn beside the adventurer strike, then those elsewhere move one room closer.
+/// Reaching the entrance alive with the relic wins, on turn 300 too; otherwise turn
+/// 300 loses.
 pub fn step(s: State, action: Action) -> State {
     if s.outcome != Outcome.Playing { return s }
     let next = s
@@ -140,8 +238,23 @@ pub fn step(s: State, action: Action) -> State {
         Action.East => { next.room = walk(s, 1) },
         Action.South => { next.room = walk(s, 2) },
         Action.West => { next.room = walk(s, 3) },
-        Action.Take => { if s.room == s.relic { next.carried = true } },
+        Action.Take => { take(mut next) },
         Action.Wait => {},
+        Action.Attack => { attack(mut next) },
+        Action.SaltNorth => { lay_salt(mut next, 0) },
+        Action.SaltEast => { lay_salt(mut next, 1) },
+        Action.SaltSouth => { lay_salt(mut next, 2) },
+        Action.SaltWest => { lay_salt(mut next, 3) },
+    }
+    for i in 0..2 {
+        // Strength before the action: a ghost defeated this turn still strikes.
+        if s.ghosts[i].room == s.room && s.ghosts[i].strength > 0 && next.ghosts[i].awake {
+            next.health = if next.health > 2 { next.health - 2 } else { 0 }
+        }
+        let ghost = next.ghosts[i]
+        if ghost.awake && ghost.strength > 0 && ghost.room != next.room {
+            next.ghosts[i].room = ghost_step(next.rooms, ghost.room, next.room)
+        }
     }
     if next.health == 0 { next.outcome = Outcome.Lost }
     else if next.carried && next.room == next.entrance { next.outcome = Outcome.Won }
@@ -173,12 +286,25 @@ fn first_seen(history: [View], east: i64, north: i64) -> u64 {
     history.len()
 }
 
-/// The exploring script. `history` is every view so far, oldest first, and is all it
-/// knows. It enters unvisited rooms depth first and otherwise goes back the way it
-/// first came in, which also leads home once it carries the relic.
+// The direction back to where this room was first entered from, or 4 at the entrance.
+fn homeward(history: [View]) -> u64 {
+    let here = history[history.len() - 1]
+    let entered = first_seen(history, here.east, here.north)
+    if entered == 0 { return 4 }
+    let back = history[entered - 1]
+    for d in 0..4 {
+        if here.east + dx(d) == back.east && here.north + dy(d) == back.north { return d }
+    }
+    4
+}
+
+/// The exploring script, which ignores ghosts. `history` is every view so far, oldest
+/// first, and is all that any script here knows. It enters unvisited rooms depth first
+/// and otherwise goes back the way it first came in, which also leads home once it
+/// carries the relic. It takes salt but always keeps a slot for the relic.
 pub fn explore(history: [View]) -> Action {
     let here = history[history.len() - 1]
-    if here.relic_here { return Action.Take }
+    if here.relic_here || (here.salt_here && here.salt_carried < 3) { return Action.Take }
     if !here.relic_carried {
         for d in 0..4 {
             if has_exit(here.exits, d)
@@ -187,22 +313,42 @@ pub fn explore(history: [View]) -> Action {
             }
         }
     }
-    let entered = first_seen(history, here.east, here.north)
-    if entered == 0 { return Action.Wait }
-    let back = history[entered - 1]
-    for d in 0..4 {
-        if here.east + dx(d) == back.east && here.north + dy(d) == back.north { return toward(d) }
-    }
-    Action.Wait
+    let home = homeward(history)
+    if home < 4 { toward(home) } else { Action.Wait }
 }
 
+/// The exploring script, but it fights every awake ghost it is with.
+pub fn brute(history: [View]) -> Action {
+    if history[history.len() - 1].ghosts_awake > 0 { Action.Attack } else { explore(history) }
+}
+
+/// The exploring script, but it leaves an awake ghost behind a salted doorway on the
+/// way home, and fights only when it has no salt.
+pub fn salt_aware(history: [View]) -> Action {
+    let here = history[history.len() - 1]
+    let home = homeward(history)
+    if here.ghosts_awake == 0 { return explore(history) }
+    if home == 4 { return Action.Attack }
+    if has_exit(here.salted, home) { return toward(home) }
+    if here.salt_carried == 0 { return Action.Attack }
+    if home == 0 { Action.SaltNorth } else if home == 1 { Action.SaltEast }
+    else if home == 2 { Action.SaltSouth } else { Action.SaltWest }
+}
+
+@derive(Copy, Eq, Show)
+priv enum Script { Ignore, Brute, SaltAware }
+
 // The referee holds the state and hands the script nothing but views.
-fn play(seed: u64) -> Vec<Frame> {
+fn play(seed: u64, script: Script) -> Vec<Frame> {
     let state = start(seed)
     let history = [observe(state)].to_vec()
     let frames = Vec.new<Frame>()
     while state.outcome == Outcome.Playing {
-        let action = explore(history)
+        let action = match script {
+            Script.Ignore => explore(history),
+            Script.Brute => brute(history),
+            Script.SaltAware => salt_aware(history),
+        }
         state = step(state, action)
         history.push(observe(state))
         frames.push(Frame { action, state, view: observe(state), score: score(state) })
@@ -230,9 +376,19 @@ fn map_of(s: State) -> str {
 
 test "v0 dungeons are connected grids with two-way exits and differ between seeds" {
     let maps = Set.new<str>()
-    for seed in 0..1000 {
+    let second = Set.new<str>()
+    for seed in 0..2000 {
+        // Each set has 1,000 layouts; the sets share one.
+        if seed == 1000 { assert maps.len() == 1000 }
         let s = start(seed)
         assert s.entrance != s.relic
+        let salt: u64 = 0
+        for room in s.rooms { if room.salt { salt = salt + 1 } }
+        assert salt == 4 && !s.rooms[s.entrance].salt && !s.rooms[s.relic].salt
+        assert s.ghosts[0].room != s.ghosts[1].room
+        for ghost in s.ghosts {
+            assert ghost.room != s.entrance && ghost.strength == 3 && !ghost.awake
+        }
         let reached = Vec.filled<bool>(10, false)
         reached[s.entrance] = true
         for _ in 0..10 {
@@ -251,44 +407,165 @@ test "v0 dungeons are connected grids with two-way exits and differ between seed
             }
         }
         for i in 0..10 { assert reached[i] }
+        if seed >= 1000 { second.insert(map_of(s)) }
         maps.insert(map_of(s))
     }
-    assert maps.len() == 1000
+    assert maps.len() == 1999
+    assert second.len() == 1000
 }
 
-test "v0 explorer retrieves the relic on seeds 0 to 999 and every game replays" {
-    let wins: u64 = 0
-    let turns: u64 = 0
-    let longest: u64 = 0
-    for seed in 0..1000 {
-        let frames = play(seed)
-        let actions = Vec.new<Action>()
-        for frame in frames { actions.push(frame.action) }
-        let replay = run(seed, actions)
-        assert replay.len() == frames.len()
-        for i in 0..frames.len() { assert replay[i] == frames[i] }
-        let last = frames[frames.len() - 1]
-        wins = wins + last.score
-        turns = turns + last.view.turns
-        longest = std.num.max(longest, last.view.turns)
+// One script's totals over a set of starting numbers. Lost counts deaths only.
+@derive(Copy, Eq, Show)
+priv struct Tally { won: u64, lost: u64, timed_out: u64, health: u64, turns: u64 }
+
+fn record(mut tally: Tally, last: Frame) {
+    if last.score == 1 { tally.won = tally.won + 1 }
+    else if last.view.health == 0 { tally.lost = tally.lost + 1 }
+    else { tally.timed_out = tally.timed_out + 1 }
+    tally.health = tally.health + last.view.health
+    tally.turns = tally.turns + last.view.turns
+}
+
+// Play one game, check that its actions replay exactly, and return its last frame.
+fn play_checked(seed: u64, script: Script) -> Frame {
+    let frames = play(seed, script)
+    let actions = Vec.new<Action>()
+    for frame in frames { actions.push(frame.action) }
+    let replay = run(seed, actions)
+    assert replay.len() == frames.len()
+    for i in 0..frames.len() { assert replay[i] == frames[i] }
+    frames[frames.len() - 1]
+}
+
+@derive(Copy, Eq, Show)
+priv struct Comparison {
+    ignore: Tally, brute: Tally, salt: Tally,
+    both_won: u64, only_salt_won: u64, only_brute_won: u64, neither_won: u64,
+}
+
+fn compare(first: u64) -> Comparison {
+    let none = Tally { won: 0, lost: 0, timed_out: 0, health: 0, turns: 0 }
+    let c = Comparison { ignore: none, brute: none, salt: none,
+        both_won: 0, only_salt_won: 0, only_brute_won: 0, neither_won: 0 }
+    for seed in first..first + 1000 {
+        record(mut c.ignore, play_checked(seed, Script.Ignore))
+        let fought = play_checked(seed, Script.Brute)
+        let salted = play_checked(seed, Script.SaltAware)
+        record(mut c.brute, fought)
+        record(mut c.salt, salted)
+        if fought.score == 1 && salted.score == 1 { c.both_won = c.both_won + 1 }
+        else if salted.score == 1 { c.only_salt_won = c.only_salt_won + 1 }
+        else if fought.score == 1 { c.only_brute_won = c.only_brute_won + 1 }
+        else { c.neither_won = c.neither_won + 1 }
     }
-    // The figures in docs/design.md. They also catch any change to the dungeons.
-    assert wins == 1000
-    assert turns == 10808
-    assert longest == 19
+    c
 }
 
-// Entrance at the west end of a corridor, relic one room east of it.
+// The figures in docs/design.md. They also catch any change to the dungeons.
+test "v0 paired scripts on seeds 0 to 999 and every game replays" {
+    assert compare(0) == Comparison {
+        ignore: Tally { won: 567, lost: 433, timed_out: 0, health: 3560, turns: 12127 },
+        brute: Tally { won: 160, lost: 840, timed_out: 0, health: 1540, turns: 12999 },
+        salt: Tally { won: 583, lost: 417, timed_out: 0, health: 2854, turns: 13574 },
+        both_won: 159, only_salt_won: 424, only_brute_won: 1, neither_won: 416 }
+}
+
+test "v0 paired scripts on seeds 1000 to 1999 and every game replays" {
+    assert compare(1000) == Comparison {
+        ignore: Tally { won: 573, lost: 427, timed_out: 0, health: 3550, turns: 12135 },
+        brute: Tally { won: 150, lost: 850, timed_out: 0, health: 1428, turns: 13054 },
+        salt: Tally { won: 553, lost: 447, timed_out: 0, health: 2640, turns: 13588 },
+        both_won: 150, only_salt_won: 403, only_brute_won: 0, neither_won: 447 }
+}
+
+// Entrance at the west end of a corridor, relic one room east of it. No salt, and
+// both ghosts already gone.
 fn corridor() -> State {
     let s = start(0)
+    let closed = Exits { north: false, east: false, south: false, west: false }
     for i in 0..10 {
-        s.rooms[i] = Room { x: i.to_i64(), y: 0,
+        s.rooms[i] = Room { x: i.to_i64(), y: 0, salted: closed, salt: false,
             exits: Exits { north: false, east: i < 9, south: false, west: i > 0 } }
     }
+    for i in 0..2 { s.ghosts[i] = Ghost { room: 9, strength: 0, awake: false } }
     s.entrance = 0
     s.room = 0
     s.relic = 1
     s
+}
+
+fn all(s: State, actions: [Action]) -> State {
+    let now = s
+    for action in actions { now = step(now, action) }
+    now
+}
+
+test "v0 four slots bound relic and salt and using salt spends it" {
+    let s = corridor()
+    for i in 2..7 { s.rooms[i].salt = true }
+    // Past the relic, one portion from each of four rooms; the fifth does not fit.
+    s = step(s, Action.East)
+    for _ in 0..4 { s = all(s, [Action.East, Action.Take]) }
+    assert observe(s).salt_carried == 4 && !observe(s).salt_here
+    s = all(s, [Action.East, Action.Take])
+    assert observe(s).salt_carried == 4 && observe(s).salt_here
+    // Nor does the relic, which stays put and wakes nothing, until a slot is free.
+    for _ in 0..5 { s = step(s, Action.West) }
+    s = step(s, Action.Take)
+    assert observe(s).relic_here && !observe(s).relic_carried
+    // A wall keeps the portion; a doorway spends it once, and both rooms show the line.
+    s = step(s, Action.SaltNorth)
+    assert observe(s).salt_carried == 4
+    s = all(s, [Action.SaltEast, Action.SaltEast])
+    assert observe(s).salt_carried == 3 && observe(s).salted.east
+    assert observe(step(s, Action.East)).salted.west
+    s = step(s, Action.Take)
+    assert observe(s).relic_carried && observe(s).salt_carried == 3
+    // With none left, using salt lays nothing.
+    s.salt = 0
+    s = step(s, Action.SaltWest)
+    assert !observe(s).salted.west && observe(s).salt_carried == 0
+}
+
+test "v0 taking the relic wakes ghosts and a salted doorway stops them" {
+    let s = corridor()
+    s.ghosts[0] = Ghost { room: 4, strength: 3, awake: false }
+    s.ghosts[1] = Ghost { room: 1, strength: 3, awake: false }
+    s.salt = 1
+    s = all(s, [Action.East, Action.Wait, Action.SaltEast])
+    // Asleep, a ghost in the same room is seen but harmless, and none moves.
+    assert observe(s).ghosts_asleep == 1 && observe(s).health == 10
+    assert s.ghosts[0].room == 4
+    s = step(s, Action.Take)
+    assert observe(s).ghosts_awake == 1 && observe(s).health == 8
+    // The line leaves the far ghost no route, so it stays; without it, it arrives.
+    let open = s
+    open.rooms[1].salted.east = false
+    open.rooms[2].salted.west = false
+    let waits = [Action.Wait, Action.Wait, Action.Wait]
+    assert all(s, waits).ghosts[0].room == 4
+    assert observe(all(s, waits)).ghosts_awake == 1
+    assert observe(all(open, waits)).ghosts_awake == 2
+    // The near ghost strikes on the way out and, unsalted, follows.
+    s.entrance = 9
+    s = step(s, Action.West)
+    assert observe(s).health == 6 && observe(s).ghosts_awake == 1
+}
+
+test "v0 a fight costs six health and a second kills" {
+    let s = corridor()
+    for i in 0..2 { s.ghosts[i] = Ghost { room: 1, strength: 3, awake: false } }
+    s.ghosts[1].room = 2
+    s = all(s, [Action.East, Action.Attack])
+    assert observe(s).ghosts_awake == 1 && observe(s).health == 8
+    s = all(s, [Action.Attack, Action.Attack])
+    assert observe(s).ghosts_awake == 0 && observe(s).health == 4
+    s = all(s, [Action.Take, Action.Attack])
+    assert observe(s).health == 2 && observe(s).outcome == Outcome.Playing
+    // Dying on the step into the entrance still loses.
+    let dead = step(s, Action.West)
+    assert observe(dead).health == 0 && observe(dead).outcome == Outcome.Lost && score(dead) == 0
+    assert step(dead, Action.West) == dead
 }
 
 test "v0 views hide the relic and rooms not yet seen" {
@@ -296,11 +573,15 @@ test "v0 views hide the relic and rooms not yet seen" {
     let b = a
     b.relic = 7
     b.rooms[5].exits.east = false
+    b.rooms[1].salt = true
+    b.ghosts[0] = Ghost { room: 1, strength: 2, awake: true }
     assert a != b
     assert observe(a) == observe(b)
     assert observe(a) == View { east: 0, north: 0,
         exits: Exits { north: false, east: true, south: false, west: false },
-        relic_here: false, relic_carried: false, health: 10, turns: 0, outcome: Outcome.Playing }
+        salted: Exits { north: false, east: false, south: false, west: false },
+        relic_here: false, salt_here: false, ghosts_asleep: 0, ghosts_awake: 0,
+        relic_carried: false, salt_carried: 0, health: 10, turns: 0, outcome: Outcome.Playing }
     assert observe(step(a, Action.East)).relic_here
     assert !observe(step(b, Action.East)).relic_here
 }
@@ -317,10 +598,6 @@ test "v0 blocked moves, winning, timeout and terminal states" {
     let won = step(s, Action.West)
     assert observe(won).outcome == Outcome.Won && observe(won).turns == 8 && score(won) == 1
     assert step(won, Action.East) == won
-
-    let dead = s
-    dead.health = 0
-    assert observe(step(dead, Action.West)).outcome == Outcome.Lost
 
     // Carrying the relic one room from home: turn 300 still wins, or else loses.
     while observe(s).turns < 299 { s = step(s, Action.Wait) }
