@@ -1,0 +1,138 @@
+namespace v0
+
+// A separate diagnostic: neither ignore_train nor the other learners change.
+priv struct FitHidden { hidden: [f64; 848], output: [f64; 408] }
+
+fn fit_examples() -> Vec<VisitedExample> {
+    let data = Vec.new<VisitedExample>()
+    for seed in 0..64 {
+        let s = start(seed, Mode.Training)
+        let h = [observe(s)].to_vec()
+        let actions = Vec.new<Action>()
+        while observe(s).outcome == Outcome.Playing {
+            let e = ignore_example(h, actions)
+            data.push(e)
+            let a = choices()[e.action]
+            actions.push(a); s = step(s, a); h.push(observe(s))
+        }
+    }
+    data
+}
+
+fn fit_linear(data: [VisitedExample]) -> VisitedNet {
+    let n = visited_initial()
+    for _ in 0..30 { for e in data {
+        let s = visited_scores(n, e.x)
+        for a in 0..51 {
+            let delta = s[a] - bit(a == e.action)
+            for i in 0..106 { n.w[a * 106 + i] = n.w[a * 106 + i] - 0.01 * delta * e.x[i] }
+        }
+    } }
+    n
+}
+
+@overflow(wrap)
+fn fit_hidden_initial() -> FitHidden {
+    let n = FitHidden { hidden: [0.0; 848], output: [0.0; 408] }
+    let r: u64 = 12345
+    for i in 0..848 {
+        r = r * 6364136223846793005 + 1442695040888963407
+        n.hidden[i] = ((r >> 32) % 2001).to_f64() / 100000.0 - 0.01
+    }
+    for i in 0..408 {
+        r = r * 6364136223846793005 + 1442695040888963407
+        n.output[i] = ((r >> 32) % 2001).to_f64() / 100000.0 - 0.01
+    }
+    n
+}
+fn fit_activations(n: FitHidden, x: [f64; 106]) -> [f64; 8] {
+    let h: [f64; 8] = [0.0; 8]
+    for j in 0..8 {
+        for i in 0..106 { h[j] = h[j] + n.hidden[j * 106 + i] * x[i] }
+        if h[j] < 0.0 { h[j] = 0.0 }
+    }
+    h
+}
+fn fit_hidden_scores(n: FitHidden, x: [f64; 106]) -> [f64; 51] {
+    let h = fit_activations(n, x)
+    let s: [f64; 51] = [0.0; 51]
+    for a in 0..51 { for j in 0..8 { s[a] = s[a] + n.output[a * 8 + j] * h[j] } }
+    s
+}
+fn fit_hidden_train(data: [VisitedExample]) -> FitHidden {
+    let n = fit_hidden_initial()
+    for _ in 0..3 { for e in data {
+        let h = fit_activations(n, e.x)
+        let s = fit_hidden_scores(n, e.x)
+        let grad: [f64; 8] = [0.0; 8]
+        for a in 0..51 {
+            let delta = s[a] - bit(a == e.action)
+            for j in 0..8 {
+                grad[j] = grad[j] + delta * n.output[a * 8 + j]
+                n.output[a * 8 + j] = n.output[a * 8 + j] - 0.01 * delta * h[j]
+            }
+        }
+        for j in 0..8 { if h[j] > 0.0 { for i in 0..106 {
+            n.hidden[j * 106 + i] = n.hidden[j * 106 + i] - 0.01 * grad[j] * e.x[i]
+        } } }
+    } }
+    n
+}
+
+// kind 0 is the unchanged control, 1 more passes, 2 the hidden layer.
+fn fit_choice(kind: u64, linear: VisitedNet, hidden: FitHidden, x: [f64; 106]) -> u64 {
+    let s = if kind == 2 { fit_hidden_scores(hidden, x) } else { visited_scores(linear, x) }
+    let best = 0
+    for a in 1..51 { if s[a] > s[best] { best = a } }
+    best
+}
+fn fit_trajectory(seed: u64, mode: Mode, kind: u64, linear: VisitedNet, hidden: FitHidden, follow_ignore: bool) -> (Result, Agreement) {
+    let s = start(seed, mode)
+    let h = [observe(s)].to_vec()
+    let actions = Vec.new<Action>()
+    let agreement = Agreement { correct: 0, total: 0 }
+    while observe(s).outcome == Outcome.Playing {
+        let teacher = explore(h)
+        let selected = choices()[fit_choice(kind, linear, hidden, visited_inputs(h, actions))]
+        if selected == teacher { agreement.correct = agreement.correct + 1 }
+        agreement.total = agreement.total + 1
+        let a = if follow_ignore { teacher } else { selected }
+        actions.push(a); s = step(s, a); h.push(observe(s))
+    }
+    let v = observe(s)
+    (Result { won: score(s), deaths: if v.health == 0 { 1 } else { 0 }, timeout: if v.health > 0 && v.outcome == Outcome.Lost { 1 } else { 0 }, turns: v.turns }, agreement)
+}
+
+// The printed totals are the diagnostic, not a pass threshold.
+test "ignore fit diagnostic" {
+    let data = fit_examples()
+    let control = ignore_train(); let control_again = ignore_train()
+    let longer = fit_linear(data); let longer_again = fit_linear(data)
+    let hidden = fit_hidden_train(data); let hidden_again = fit_hidden_train(data)
+    assert control.w == control_again.w && longer.w == longer_again.w
+    assert hidden.hidden == hidden_again.hidden && hidden.output == hidden_again.output
+    for kind in 0..3 {
+        let linear = if kind == 0 { control } else { longer }
+        let training = Agreement { correct: 0, total: 0 }
+        for e in data {
+            if fit_choice(kind, linear, hidden, e.x) == e.action { training.correct = training.correct + 1 }
+            training.total = training.total + 1
+        }
+        let totals = Result { won: 0, deaths: 0, timeout: 0, turns: 0 }
+        for seed in 1000..2000 {
+            let run = fit_trajectory(seed, Mode.Test, kind, linear, hidden, false)
+            add(mut totals, run.0)
+        }
+        if kind == 0 { assert totals.won == 218 && totals.deaths == 539 && totals.timeout == 243 }
+        let teacher = Agreement { correct: 0, total: 0 }
+        let own = Agreement { correct: 0, total: 0 }
+        for seed in 600..616 {
+            let a = fit_trajectory(seed, Mode.Training, kind, linear, hidden, true).1
+            let b = fit_trajectory(seed, Mode.Training, kind, linear, hidden, false).1
+            teacher.correct = teacher.correct + a.correct; teacher.total = teacher.total + a.total
+            own.correct = own.correct + b.correct; own.total = own.total + b.total
+        }
+        if kind == 0 { assert teacher.correct == 200 && teacher.total == 233 && own.correct == 408 && own.total == 2228 }
+        dbg(kind); dbg(training); dbg(totals); dbg(teacher); dbg(own)
+    }
+}
