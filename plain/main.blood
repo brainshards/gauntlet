@@ -23,13 +23,27 @@ fn remember(mut memory: Vec<v0.View>, view: v0.View) {
 // Each direction as N=.. E=.. S=.. W=..
 fn sides(e: v0.Exits) -> str { "N=${e.north} E=${e.east} S=${e.south} W=${e.west}" }
 
+fn jar_name(jar: Option<v0.Jar>) -> str {
+    match jar {
+        .None => "none", .Some(v0.Jar.Oil) => "oil", .Some(v0.Jar.Water) => "water",
+        .Some(v0.Jar.Fire) => "fire", .Some(v0.Jar.Lightning) => "lightning",
+    }
+}
+
+// What lies on the floor of a room, for the room itself and for the room list.
+fn ground(view: v0.View) -> str {
+    let floor = match view.floor { v0.Floor.Bare => "bare", v0.Floor.Oil => "oil", v0.Floor.Water => "water" }
+    "relic=${view.relic_here} salt=${view.salt_here} metal=${view.metal_here} jar=${jar_name(view.jar_here)} floor=$floor burning=${view.burning}"
+}
+
 fn frame(view: v0.View, memory: [v0.View]) -> str {
-    let text = "Room east=${view.east} north=${view.north}; exits ${sides(view.exits)}; salted ${sides(view.salted)}; doors ${sides(view.doors)}\n"
-    text.push("Here: relic=${view.relic_here} salt=${view.salt_here} metal=${view.metal_here} ghosts asleep=${view.ghosts_asleep} awake=${view.ghosts_awake}\n")
-    text.push("Health=${view.health} carried=${view.relic_carried} salt carried=${view.salt_carried} metal carried=${view.metal_carried} turn=${view.turns} outcome=${view.outcome}\n")
+    let jars = view.jars_carried
+    let text = "Room east=${view.east} north=${view.north}; exits ${sides(view.exits)}; salted ${sides(view.salted)}; doors ${sides(view.doors)}; webs ${sides(view.webs)}\n"
+    text.push("Here: ${ground(view)} ghosts asleep=${view.ghosts_asleep} awake=${view.ghosts_awake}\n")
+    text.push("Health=${view.health} carried=${view.relic_carried} salt carried=${view.salt_carried} metal carried=${view.metal_carried} jars carried oil=${jars.oil} water=${jars.water} fire=${jars.fire} lightning=${jars.lightning} turn=${view.turns} outcome=${view.outcome}\n")
     text.push("Visited rooms, as last seen:\n")
     for room in memory {
-        text.push("  east=${room.east} north=${room.north} exits ${sides(room.exits)} salted ${sides(room.salted)} doors ${sides(room.doors)} relic=${room.relic_here} salt=${room.salt_here} metal=${room.metal_here} ghosts=${room.ghosts_asleep + room.ghosts_awake}\n")
+        text.push("  east=${room.east} north=${room.north} exits ${sides(room.exits)} salted ${sides(room.salted)} doors ${sides(room.doors)} webs ${sides(room.webs)} ${ground(room)} ghosts=${room.ghosts_asleep + room.ghosts_awake}\n")
     }
     text
 }
@@ -56,6 +70,25 @@ fn playback(s: Session) -> str {
     text
 }
 
+// "oil" or "use oil" breaks the jar here; "oil n" or "throw oil north" throws it.
+fn jar_command(command: str) -> Option<v0.Action> {
+    let words = command.split(" ")
+    let first: u64 = if words[0] == "use" || words[0] == "throw" { 1 } else { 0 }
+    let count = words.len() - first
+    if count == 0 || count > 2 { return .None }
+    if (words[0] == "use" && count != 1) || (words[0] == "throw" && count != 2) { return .None }
+    let name = words[first].clone()
+    let jar = if name == "oil" { v0.Jar.Oil } else if name == "water" { v0.Jar.Water }
+        else if name == "fire" { v0.Jar.Fire } else if name == "lightning" { v0.Jar.Lightning }
+        else { return .None }
+    if count == 1 { return .Some(v0.Action.UseJar { jar }) }
+    let way = words[first + 1].clone()
+    let side = if way == "n" || way == "north" { v0.Side.North } else if way == "e" || way == "east" { v0.Side.East }
+        else if way == "s" || way == "south" { v0.Side.South } else if way == "w" || way == "west" { v0.Side.West }
+        else { return .None }
+    .Some(v0.Action.ThrowJar { jar, side })
+}
+
 fn input(mut s: Session, line: str) -> str {
     let command = line.trim()
     if command == "q" || command == "quit" { s.quit = true; return "Goodbye.\n" }
@@ -78,7 +111,7 @@ fn input(mut s: Session, line: str) -> str {
         else if command == "te" || command == "throw east" { .Some(v0.Action.ThrowEast) }
         else if command == "ts" || command == "throw south" { .Some(v0.Action.ThrowSouth) }
         else if command == "tw" || command == "throw west" { .Some(v0.Action.ThrowWest) }
-        else { .None }
+        else { jar_command(command) }
     let .Some(action) = action else { return "Invalid command. No turn used.\n" }
     s.actions.push(action)
     s.state = v0.step(s.state, action)
@@ -86,7 +119,7 @@ fn input(mut s: Session, line: str) -> str {
     current(s)
 }
 
-fn controls() -> str { "Commands: n/e/s/w, t (take), a (attack), un/ue/us/uw (use salt on a doorway), tn/te/ts/tw (throw metal), wait, r (replay), q (quit)\n> " }
+fn controls() -> str { "Commands: n/e/s/w, t (take), a (attack), un/ue/us/uw (use salt on a doorway), tn/te/ts/tw (throw metal), oil/water/fire/lightning (break that jar here; add n/e/s/w to throw it), wait, r (replay), q (quit)\n> " }
 
 // Process complete lines, leaving a partial line for the next read. EOF accepts
 // an unterminated final command but never invents an empty command.
@@ -136,14 +169,14 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
 test "plain live input and replay expose only visited observations" {
     let s = start(0)
     let initial = current(s)
-    assert initial == "Room east=0 north=0; exits N=false E=false S=true W=false; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false\nHere: relic=false salt=false metal=false ghosts asleep=0 awake=0\nHealth=10 carried=false salt carried=0 metal carried=false turn=0 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false relic=false salt=false metal=false ghosts=0\n"
+    assert initial == "Room east=0 north=0; exits N=false E=false S=true W=false; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false; webs N=false E=false S=false W=false\nHere: relic=false salt=false metal=false jar=none floor=bare burning=false ghosts asleep=0 awake=0\nHealth=10 carried=false salt carried=0 metal carried=false jars carried oil=0 water=0 fire=0 lightning=0 turn=0 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false relic=false salt=false metal=false jar=none floor=bare burning=false ghosts=0\n"
     assert s.memory.len() == 1
     assert feed(mut s, "invalid\n", false) == "Invalid command. No turn used.\n${controls()}"
     assert v0.observe(s.state).turns == 0
     let live = initial.clone()
     let response = feed(mut s, "s\nwait\n", false)
-    let first = "Room east=0 north=-1; exits N=true E=false S=true W=true; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false\nHere: relic=false salt=false metal=false ghosts asleep=0 awake=0\nHealth=10 carried=false salt carried=0 metal carried=false turn=1 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false relic=false salt=false metal=false ghosts=0\n  east=0 north=-1 exits N=true E=false S=true W=true salted N=false E=false S=false W=false doors N=false E=false S=false W=false relic=false salt=false metal=false ghosts=0\n"
-    let second = "Room east=0 north=-1; exits N=true E=false S=true W=true; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false\nHere: relic=false salt=false metal=false ghosts asleep=0 awake=0\nHealth=10 carried=false salt carried=0 metal carried=false turn=2 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false relic=false salt=false metal=false ghosts=0\n  east=0 north=-1 exits N=true E=false S=true W=true salted N=false E=false S=false W=false doors N=false E=false S=false W=false relic=false salt=false metal=false ghosts=0\n"
+    let first = "Room east=0 north=-1; exits N=true E=false S=true W=true; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false; webs N=false E=false S=false W=false\nHere: relic=false salt=false metal=false jar=lightning floor=bare burning=false ghosts asleep=0 awake=0\nHealth=10 carried=false salt carried=0 metal carried=false jars carried oil=0 water=0 fire=0 lightning=0 turn=1 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false relic=false salt=false metal=false jar=none floor=bare burning=false ghosts=0\n  east=0 north=-1 exits N=true E=false S=true W=true salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false relic=false salt=false metal=false jar=lightning floor=bare burning=false ghosts=0\n"
+    let second = "Room east=0 north=-1; exits N=true E=false S=true W=true; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false; webs N=false E=false S=false W=false\nHere: relic=false salt=false metal=false jar=lightning floor=bare burning=false ghosts asleep=0 awake=0\nHealth=10 carried=false salt carried=0 metal carried=false jars carried oil=0 water=0 fire=0 lightning=0 turn=2 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false relic=false salt=false metal=false jar=none floor=bare burning=false ghosts=0\n  east=0 north=-1 exits N=true E=false S=true W=true salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false relic=false salt=false metal=false jar=lightning floor=bare burning=false ghosts=0\n"
     assert response == "${first}${controls()}${second}${controls()}"
     live.push(first)
     live.push(second)
@@ -156,18 +189,36 @@ test "plain live input and replay expose only visited observations" {
 test "plain closed doors and thrown metal are shown and replayed" {
     let s = start(5)
     let live = current(s)
-    assert live.contains("doors N=false E=true S=false W=false\nHere")
+    assert live.contains("doors N=false E=true S=false W=false; webs")
     // Metal taken from the west room, thrown at the door, then the door broken.
     for command in ["w", "t", "e", "te", "e", "t", "throw east"] {
         let result = feed(mut s, "$command\n", false)
         live.push(current(s))
         assert result == "${current(s)}${controls()}"
         if command == "t" { assert result.contains("metal=false") && result.contains("metal carried=true") }
-        if command == "te" { assert result.contains("Here: relic=false salt=false metal=true") && result.contains("doors N=false E=true S=false W=false\nHere") }
-        if command == "e" && s.actions.len() == 5 { assert result.contains("Room east=0 north=0;") && !result.contains("E=true S=false W=false\nHere") }
+        if command == "te" { assert result.contains("Here: relic=false salt=false metal=true") && result.contains("doors N=false E=true S=false W=false; webs") }
+        if command == "e" && s.actions.len() == 5 { assert result.contains("Room east=0 north=0;") && !result.contains("E=true S=false W=false; webs") }
         if command == "throw east" { assert result.contains("metal=false") && result.contains("metal carried=false") }
     }
     assert feed(mut s, "r\n", false) == "Replay:\n${live}End replay.\n${controls()}"
+}
+
+test "plain jars burn and electrify rooms and are shown and replayed" {
+    let s = start(58)
+    let live = current(s)
+    for command in ["n", "t", "n", "t", "oil", "fire", "n", "t", "w", "w", "t", "t", "use water", "lightning"] {
+        let result = feed(mut s, "$command\n", false)
+        live.push(current(s))
+        assert result == "${current(s)}${controls()}"
+        if command == "oil" { assert result.contains("floor=oil burning=false ghosts asleep") }
+        if command == "fire" { assert result.contains("burning=true ghosts asleep") && result.contains("Health=8") }
+        if command == "use water" { assert result.contains("floor=water burning=false ghosts asleep") }
+        if command == "lightning" { assert result.contains("Health=2") && result.contains("lightning=0 turn=14") }
+    }
+    assert feed(mut s, "r\n", false) == "Replay:\n${live}End replay.\n${controls()}"
+    let thrown: Option<v0.Action> = .Some(v0.Action.ThrowJar { jar: v0.Jar.Oil, side: v0.Side.West })
+    assert jar_command("oil w") == thrown && jar_command("throw oil west") == thrown
+    for bad in ["", "use", "throw oil", "use oil west", "oil up", "oil w w"] { assert jar_command(bad) == .None }
 }
 
 test "plain scripted win timeout and eof" {
