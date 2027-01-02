@@ -1,6 +1,6 @@
 # The first dungeon: design draft
 
-Status: agreed as the starting design. Disposable experiments exist, and so does a [first slice of V0](#v0-first-slice-fetch-the-relic) without hazards; the rest of the game described below is not built yet. Every number is a starting guess, to be tuned in V0.
+Status: agreed as the starting design. Disposable experiments exist, and so does a [first slice of V0](#v0-first-slice-fetch-the-relic) with ghosts and salt; the rest of the game described below is not built yet. Every number is a starting guess, to be tuned in V0.
 
 ## Disposable room preflight
 
@@ -66,53 +66,102 @@ The [multi-room tracing measurement](journey-tracing-measurement.md) reports war
 
 ## V0 first slice: fetch the relic
 
-The `v0` package starts step 1 of the order of work. It is separate from the disposable experiments above and replaces none of their results. It has the ten-room grid, the relic and the way home; it has no monsters, items, other world rules, words, brute-force or expert script yet.
+The `v0` package starts step 1 of the order of work. It is separate from the disposable experiments above and replaces none of their results. It has the ten-room grid, the relic, the way home, ghosts, and salt to stop them (world rules 8 and 12). It has no other monsters, items or world rules, no words, and no expert script that knows every rule yet.
 
-**The dungeon.** The starting number alone decides it. Ten rooms grow one at a time inside a five-by-five grid, each joined to a room already there, so every room can be reached. Each remaining wall between neighbouring rooms then opens with a one-in-four chance, which gives some dungeons loops. Every exit works both ways. The entrance and the relic are in two different rooms, chosen at random.
+**The dungeon.** The starting number alone decides it. Ten rooms grow one at a time inside a five-by-five grid, each joined to a room already there, so every room can be reached. Each remaining wall between neighbouring rooms then opens with a one-in-four chance, which gives some dungeons loops. Every exit works both ways. The entrance and the relic are in two different rooms, chosen at random. Four single portions of salt lie in four different rooms, chosen at random from the eight that are neither the entrance nor the relic's. Two sleeping ghosts are in two different rooms, chosen at random from the nine that are not the entrance, so a ghost can share a room with the relic or with salt.
 
-**Turns.** The actions are north, east, south, west, take and wait. Each costs one turn, including a move into a wall and a take with nothing there, which change nothing else. Take picks up the relic in its room. Stepping into the entrance alive with the relic wins at once; there is no exit action, and being at the entrance without the relic ends nothing. A game not won by the end of turn 300 is lost; a win on turn 300 counts. Health starts at 10 and nothing lowers it yet. After a win or a loss, actions change nothing. The score is 1 for a win and 0 otherwise.
+**Turns.** The actions are north, east, south, west, take, wait, attack, and use salt on the north, east, south or west doorway. Each costs one turn, including one with no effect, such as a move into a wall or a take with nothing there. Take picks up one item. Stepping into the entrance alive with the relic wins at once; there is no exit action, and being at the entrance without the relic ends nothing. A game not won by the end of turn 300 is lost; a win on turn 300 counts. Health starts at 10, only ghosts lower it, and nothing restores it. Reaching 0 loses at once, even on the step into the entrance. After a win or a loss, actions change nothing. The score is 1 for a win and 0 otherwise.
 
-**What a player sees.** The current room only: its exits, whether the relic is there, and its place counted in rooms east and north of the entrance, plus whether the relic is carried, health, turns and the outcome. The place lets a player recognise a room it has visited, and it could be worked out from the player's own moves. The starting number, the relic's room, the other rooms and the position inside the five-by-five grid are not shown.
+**Inventory.** There are four slots. The relic and each portion of salt fill one each. Take with no free slot does nothing. Nothing can be dropped, but using salt frees its slot.
 
-**The exploring script.** Its only input is the list of views so far. It takes the relic when it sees it. Otherwise it enters the first unvisited room in the order north, east, south, west, and when there is none goes back the way it first entered the room. With the relic it goes back that way to the entrance, which is not always the shortest way.
+**Salt.** Using a portion lays a line across one doorway of the current room, for the rest of the game. No ghost can cross that doorway in either direction; the adventurer can. Using salt on a wall or on a doorway already salted does nothing and keeps the portion.
+
+**Ghosts.** A ghost has three strength and begins asleep. A sleeping ghost does nothing. Picking up the relic wakes every ghost, and attacking a ghost wakes it. An attack removes one strength from the lowest-numbered ghost in the room, and a ghost with none left is gone. Everything is decided in this order each turn:
+
+1. The adventurer's action happens, including any waking.
+2. Every awake ghost that began the turn in the adventurer's room takes two health, even if the action defeated it or the adventurer walked away. Defeating one ghost therefore costs six health.
+3. Every other awake ghost, and any the adventurer walked away from, moves one room along a shortest route to the adventurer through unsalted doorways, trying north, east, south, west in that order when routes tie. With no such route it stays where it is. A ghost that arrives does not strike until the next turn.
+
+There is no chance in any of this. Three strength, two damage and ten health are carried over from the earlier experiments. The ghost and salt counts, the placement and the scripts below were written down before any game was measured and were not changed afterwards.
+
+**What a player sees.** The current room only: its exits, which of its doorways are salted, whether the relic or salt is there, how many sleeping and awake ghosts are there, and its place counted in rooms east and north of the entrance, plus whether the relic is carried, how much salt is carried, health, turns and the outcome. A ghost's remaining strength is not shown. The place lets a player recognise a room it has visited, and it could be worked out from the player's own moves. The starting number, the contents of other rooms, the other rooms themselves and the position inside the five-by-five grid are not shown.
+
+**The scripts.** Each script's only input is the list of views so far; it is never given the starting number or the referee's state. All three share one exploring script:
+
+- **Ignore** is the exploring script alone. It takes the relic when it sees it, and takes salt when it sees it and carries fewer than three portions, which keeps a slot for the relic. Otherwise it enters the first unvisited room in the order north, east, south, west, and when there is none goes back the way it first entered the room. With the relic it goes back that way to the entrance, which is not always the shortest way. It pays no attention to ghosts.
+- **Brute** attacks whenever an awake ghost is in the room, and otherwise explores.
+- **Salt-aware** acts only when an awake ghost is in the room. If the doorway on its way home is unsalted and it has salt, it salts that doorway; once the doorway is salted, it walks through, leaving the ghost behind. With no salt it attacks. Otherwise it explores.
+
+No script attacks a sleeping ghost, and brute carries salt it never uses. So on one starting number all three make the same moves until the first turn that begins beside an awake ghost, and brute and salt-aware differ only in how they answer it. Ignore is there to show what walking on without either answer is worth.
+
+### Fighting against scarce salt
+
+This comparison is exploratory. It is not the testbed pass mark, and nothing was trained. The sets are seeds **0–999** and **1000–1999**, inclusive, chosen in advance. They have now been looked at, so the full check at the end of step 1 must use fresh ones.
 
 Run from the workspace root with Blood 0.0.30:
 
 ```sh
-blood test v0/lib.blood -k "v0 "
+yard slot run -- blood test v0/lib.blood -k "v0 "
 ```
 
-The tests check these figures for seeds **0–999**, inclusive:
+Outside the shared build host, leave out `yard slot run --`. The tests check every figure below except the differences, which follow from them. Health and turns are means over all 1,000 games, with health 0 on death.
 
-| Measure | Result |
-|---|---:|
-| Distinct layouts | 1,000 of 1,000 |
-| Relic brought home by the exploring script | 1,000 of 1,000 |
-| Mean turns | 10.808 |
-| Most turns | 19 |
+| Set | Script | Wins | Deaths | Timeouts | Mean final health | Mean turns |
+|---|---|---:|---:|---:|---:|---:|
+| 0–999 | ignore | 567 (56.7%) | 433 | 0 | 3.560 | 12.127 |
+| 0–999 | brute | 160 (16.0%) | 840 | 0 | 1.540 | 12.999 |
+| 0–999 | salt-aware | 583 (58.3%) | 417 | 0 | 2.854 | 13.574 |
+| 1000–1999 | ignore | 573 (57.3%) | 427 | 0 | 3.550 | 12.135 |
+| 1000–1999 | brute | 150 (15.0%) | 850 | 0 | 1.428 | 13.054 |
+| 1000–1999 | salt-aware | 553 (55.3%) | 447 | 0 | 2.640 | 13.588 |
 
-Two layouts count as the same when their rooms, exits and relic match as seen from the entrance, wherever they sit in the grid. Replaying each game's starting number and actions gives the same state, view and score after every turn.
+Brute and salt-aware on the same starting numbers:
 
-This shows that a player can find its way home from views alone. It is not a testbed pass mark: with no hazards, nothing here separates careful play from brute force.
+| Set | Both win | Only salt-aware wins | Only brute wins | Neither wins | Salt-aware's lead |
+|---|---:|---:|---:|---:|---:|
+| 0–999 | 159 | 424 | 1 | 416 | 42.3 points |
+| 1000–1999 | 150 | 403 | 0 | 447 | 40.3 points |
+
+Between the two sets, the win rate differs by 0.6 points for ignore, 1.0 for brute and 3.0 for salt-aware, and salt-aware's lead over brute by 2.0.
+
+Each set has 1,000 distinct layouts. The two sets share one, so there are 1,999 in all. Two layouts count as the same when their rooms, exits and relic match as seen from the entrance, wherever they sit in the grid; ghosts and salt are not compared. Replaying each game's starting number and actions gives the same state, view and score after every turn.
+
+**What it shows.** Salt beats standing and fighting by a wide margin. It does **not** show that salt is worth using: simply walking home past the ghosts does about as well, 1.6 points worse than salt-aware on the first set and 2.0 better on the second. Most of the lead over brute therefore comes from not fighting. This salt-aware script waits for a ghost to arrive before laying salt, and so usually pays two strikes, four health, to shake one off.
+
+**Two contrasting games.** Seed 2 is the first that salt-aware wins and brute loses. Both scripts reach the relic with three portions and ten health, and step west into a room with an awake ghost on turn 17. From there, the health after each action is:
+
+- Brute: `Attack:8, Attack:4, Attack:0`. The second ghost arrives during the first attack, and it dies on turn 20.
+- Salt-aware: `SaltSouth:8, South:4`. It wins on turn 19, with both ghosts behind the line.
+
+Seed 889 is the only game that brute wins and salt-aware loses. A ghost sleeps in the relic's room. Brute defeats it there and is home on turn 11 with two health. Salt-aware spends its one portion to leave it behind, but meets an awake ghost two rooms later with no salt left, and dies fighting on turn 10.
+
+**Gaps.**
+
+- Awake ghosts always know where the adventurer is. World rule 7, moving towards the last noise, is not built, and neither are noise, light and the other monsters and items.
+- No script lays salt before a ghost arrives, plans a shorter way home, or chooses between walking on and salting. An expert script should do all three.
+- Brute wins 15 to 16% of games here, below the 20 to 40% the pass marks ask for, and no script comes near 85%. The numbers have not been tuned to change that.
+- Attacking a sleeping ghost is possible, but no script tries it.
 
 ### Plain terminal play and replay
 
-From the workspace root, with Blood 0.0.30, run `blood run plain -- 0` (replace 0 with any unsigned 64-bit starting number). Enter one command per line: `n`, `e`, `s`, `w` (or the full direction), `t` or `take`, and `wait`. Moves into walls and taking nothing still cost a turn. Invalid commands cost nothing. `r` or `replay` displays the initial observation and every post-action observation again, using the same starting number and recorded actions; it does not advance the game. `q` or `quit` ends the session, and EOF ends it after processing any final unterminated command. Replay remains available after a win or timeout. The run and replay exist only in memory; there is no save file.
+From the workspace root, with Blood 0.0.30, run `blood run plain -- 0` (replace 0 with any unsigned 64-bit starting number). Enter one command per line: `n`, `e`, `s`, `w` (or the full direction), `t` or `take`, `a` or `attack`, `un`, `ue`, `us`, `uw` (or `use north` and so on) to lay salt across a doorway, and `wait`. Actions with no effect, such as moving into a wall, still cost a turn. Invalid commands cost nothing. `r` or `replay` displays the initial observation and every post-action observation again, using the same starting number and recorded actions; it does not advance the game. `q` or `quit` ends the session, and EOF ends it after processing any final unterminated command. Replay remains available after a win, death or timeout. The run and replay exist only in memory; there is no save file.
 
 For example, the beginning of seed 0 is:
 
 ```text
-Room east=0 north=0; exits N=false E=false S=true W=false; relic here=false
-Health=10 carried=false turn=0 outcome=Outcome.Playing
-Visited rooms:
-  east=0 north=0 exits N=false E=false S=true W=false relic=false
-Commands: n/e/s/w, t (take), wait, r (replay), q (quit)
+Room east=0 north=0; exits N=false E=false S=true W=false; salted N=false E=false S=false W=false
+Here: relic=false salt=false ghosts asleep=0 awake=0
+Health=10 carried=false salt carried=0 turn=0 outcome=Outcome.Playing
+Visited rooms, as last seen:
+  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false relic=false salt=false ghosts=0
+Commands: n/e/s/w, t (take), a (attack), un/ue/us/uw (use salt on a doorway), wait, r (replay), q (quit)
 > wait
-Room east=0 north=0; exits N=false E=false S=true W=false; relic here=false
-Health=10 carried=false turn=1 outcome=Outcome.Playing
+Room east=0 north=0; exits N=false E=false S=true W=false; salted N=false E=false S=false W=false
+Here: relic=false salt=false ghosts asleep=0 awake=0
+Health=10 carried=false salt carried=0 turn=1 outcome=Outcome.Playing
 ```
 
-The room list remembers only observations from visited rooms, updated on a return; it does not reveal the seed, unvisited rooms or the relic's location before seeing it. The view covers only this implemented slice, not the later hazards, items or actions. It does not implement training or V1.
+The room list remembers only observations from visited rooms, updated on a return, so a ghost listed there may have moved since. It does not reveal the seed, unvisited rooms, or the relic, salt or ghosts before they are seen. The view covers only this implemented slice, not the later monsters, items or actions. It does not implement training or V1.
 
 ## What we want to find out
 
