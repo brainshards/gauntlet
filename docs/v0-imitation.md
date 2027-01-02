@@ -1,6 +1,6 @@
 # V0 observation-only imitation baseline
 
-This is a small CPU imitation experiment, not independent rule discovery. It uses the existing V0 dungeon and the existing observation-only expert, ignore and brute scripts, without changing the game or the pass marks. The learner is deliberately limited and the result is negative against both scripted floors.
+This is a small CPU imitation experiment, not independent rule discovery. It uses the existing V0 dungeon and the existing observation-only expert, ignore and brute scripts, without changing the game or the pass marks. The learner is deliberately limited and the result is negative against both scripted floors. A later [development ladder](v0-ladder.md) investigates individual limitations without reusing these reserved results to tune or claim a pass.
 
 ## Protocol, fixed before looking at the reserved results
 

@@ -383,6 +383,8 @@ All of these seeds have now been seen, so a later check must use others.
 
 A subsequent [V0 imitation baseline](v0-imitation.md) trains a tiny observation-only policy on expert demonstrations from training dungeons and compares it with untrained, ignore, brute and expert on two fresh paired sets. This particular learner falls below both ignore and brute; it does not establish a V0 pass, and the separate held-back combination test remains undone. The experiment changes neither the dungeon nor the pass marks.
 
+A fixed [V0 development ladder](v0-ladder.md) found that richer observable inputs improved the baseline from 208 to 346 wins in 1,000 paired development games, while changes to the demonstration count, model layer and learner-state labeling did not. The richer policy still fell below brute (371) and ignore (599); none of these candidates is recommended for a fresh pass-mark check. The ladder is diagnostic, not a V0 pass, and does not settle the held-back combination mark.
+
 ## Order of work
 
 1. The game, both scripts and the plain view. Check the testbed pass marks. ([Checked: all pass](#step-1-check).)
