@@ -1,0 +1,68 @@
+namespace v0
+
+// This diagnostic keeps the control and all existing learners unchanged.
+fn aggregation_train(data: [VisitedExample]) -> VisitedNet {
+    let n = visited_initial()
+    for _ in 0..3 { for e in data {
+        let s = visited_scores(n, e.x)
+        for a in 0..51 {
+            let delta = s[a] - bit(a == e.action)
+            for i in 0..VISITED_WIDTH { n.w[a * VISITED_WIDTH + i] = n.w[a * VISITED_WIDTH + i] - 0.01 * delta * e.x[i] }
+        }
+    } }
+    n
+}
+
+fn aggregation_collect(mut data: Vec<VisitedExample>, n: VisitedNet) {
+    for seed in 0..64 {
+        let s = start(seed, Mode.Training)
+        let h = [observe(s)].to_vec()
+        let actions = Vec.new<Action>()
+        while observe(s).outcome == Outcome.Playing {
+            data.push(ignore_example(h, actions))
+            let a = visited_select(n, h, actions)
+            actions.push(a); s = step(s, a); h.push(observe(s))
+        }
+    }
+}
+
+test "learner trajectory aggregation diagnostic" {
+    let data = fit_examples()
+    let replay = fit_examples()
+    for round in 0..4 {
+        let n = aggregation_train(data)
+        let again = aggregation_train(replay)
+        assert n.w == again.w
+        if round == 0 { assert n.w == ignore_train().w }
+        assert data.len() == replay.len()
+        for i in 0..data.len() { assert data[i].x == replay[i].x && data[i].action == replay[i].action }
+
+        let training = Agreement { correct: 0, total: 0 }
+        for e in data {
+            let s = visited_scores(n, e.x)
+            let best = 0
+            for a in 1..51 { if s[a] > s[best] { best = a } }
+            if best == e.action { training.correct = training.correct + 1 }
+            training.total = training.total + 1
+        }
+        let totals = Result { won: 0, deaths: 0, timeout: 0, turns: 0 }
+        for seed in 1000..2000 { add(mut totals, visited_play(seed, n).result) }
+        if round == 0 {
+            assert training.correct == 713 && training.total == 799
+            assert totals.won == 218 && totals.deaths == 539 && totals.timeout == 243
+        }
+        let teacher = Agreement { correct: 0, total: 0 }
+        let own = Agreement { correct: 0, total: 0 }
+        for seed in 600..616 {
+            let a = ignore_agreement(seed, n, true)
+            let b = ignore_agreement(seed, n, false)
+            teacher.correct = teacher.correct + a.0; teacher.total = teacher.total + a.1
+            own.correct = own.correct + b.0; own.total = own.total + b.1
+        }
+        dbg(round); dbg(training); dbg(totals); dbg(teacher); dbg(own)
+        if round < 3 {
+            aggregation_collect(mut data, n)
+            aggregation_collect(mut replay, again)
+        }
+    }
+}
