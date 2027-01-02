@@ -439,6 +439,24 @@ On paired test-mode starts 1000–1999 only, report wins, deaths, timeouts, pred
 
 The 1,224 expert training decisions, in `choices()` order, had these nonzero raw labels: North 270, East 247, South 266, West 239, Take 164; Salt North/East/South/West 2/1/2/2; Throw South 1; Use Water jar 1; Throw Water jar North 5; Throw Fire jar North/East/West 3/2/3; Throw Lightning jar North 5; Use Meat 2, Use Potion 7; Throw Meat South 1 and Throw Potion West 1. All remaining labels, including Attack, were zero. On those same training decisions the fitted model predicted continue 1,224 times and every other output zero times: the item-use demonstrations were present but produced no item-use predictions. This single procedure does not rule out other learned tactics. Rerun with `yard slot run -- blood test v0/pickup_continuation.blood --show-output`.
 
+**Expert-opening diagnostic, protocol fixed before evaluation.** On paired test-mode development starts 1000–1999, compare unchanged forced continue with expert for the first 1, 4, or 8 actual decisions followed by forced continue, and full expert. Keep the same game and normal turn limit at handoff; routing sees the real complete visible history, including the effects of all prior actions. Stop at terminal even during the opening. No future outcome determines when to hand off. Report wins, deaths, timeouts, paired gains and losses versus routing, and gains at 8 that are not gains at 1; provide a changed-outcome paired trace if available and a rerun command. The 8-decision opening is primary: net gain above 27 shows more headroom than the single-change hidden-simulator ceiling, not that a learner can attain it. This is diagnostic only: no fresh sets or starts 20000–21999, player, game or mark changes, pass claim, or V1 work.
+
+**Expert-opening diagnostic result.** On the 1,000 paired starts, the outcomes and paired win changes against forced continue were:
+
+| Policy | Wins | Deaths | Timeouts | Gains | Losses | Net |
+|---|---:|---:|---:|---:|---:|---:|
+| Forced continue | 599 | 401 | 0 | — | — | — |
+| Expert 1, then continue | 600 | 400 | 0 | 27 | 26 | +1 |
+| Expert 4, then continue | 507 | 390 | 103 | 91 | 183 | −92 |
+| Expert 8, then continue | 445 | 314 | 241 | 108 | 262 | −154 |
+| Full expert | 965 | 35 | 0 | 367 | 1 | +366 |
+
+Of the 108 gains at 8, 94 were not gains at 1. The primary net of −154 does not exceed 27; the 108 gross gains do not establish net headroom above the single-change ceiling. Routing after an expert opening can also lose games routing alone wins, often by timing out. This development comparison does not show what a learner can attain or claim a pass.
+
+For a concrete changed outcome, start 1000 wins under routing in 18 decisions: North, Take, East, East, North, Take, North, South, East, East, Take, South, Take, North, West, South, West, South. With 8 expert decisions it dies in 13: North, Take, Salt South, South, East, East, North, North, then routing chooses Take, North, South, East, East. Both traces start from the same test dungeon; the handoff is after the second North at decision 8, not a reset.
+
+Rerun with `yard slot run -- blood run opening.main` (without `--release`, which strips debug output). The output shows the first changed 8-decision pair, totals in routing/1/4/8/full order, gains and losses in 1/4/8/full order, and the count of new 8-decision gains. The full-expert run uses an opening limit of 1000, above the game's 300-turn limit. The expensive measurement is opt-in; `blood test opening/main.blood` checks the handoff separately.
+
 **Stable outcome-rescue diagnostic, protocol fixed before evaluation.** Use the expanded diagnostic's same training-mode starts 0–999 and 2000–4095, search, replay, visible inputs, lowest-index rescue labels and test-mode starts 1000–1999. Compare the 106-by-48 linear learner and the 106-128-48 ReLU learner, both initialized with seed 12345 as in [the capacity diagnostic](v0-hybrid-capacity.md). Use three ordered online squared-error passes at rate 0.001, without per-example weights. In each pass take every continue example once in original order; interleave one rescue example after each continue, cycling rescue examples in original order from the beginning of the pass until the counts match. Keep the lowest-index prediction tie break, routing and no action mask or simulator at play time. Stop and report any nonfinite score or weight for each model.
 
 For each model report rescue turns selecting any rescuing action, non-continue predictions by action on other training decisions, and on paired test starts wins, deaths, timeouts, gains and losses against forced continue, with a rerun command. Positive net over forced continue is the learned-benefit bar, separate from 571; the hidden-simulator ceiling is 27 of 401 routing losses. Record negative results. No fresh sets, starts 20000–21999, rule or mark changes, pass claim or V1 work.

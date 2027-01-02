@@ -1,0 +1,7 @@
+Package {
+    name: "opening"
+    version: "0.0.0"
+    entry: "opening.main"
+    caps: []
+    deps: [Dep { name: "v0" }]
+}
