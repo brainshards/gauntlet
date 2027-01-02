@@ -1,0 +1,144 @@
+namespace v0
+
+// The oracle is used only to construct labels and the hidden-simulator ceiling.
+@derive(Copy, Eq, Show)
+priv struct Rescue { turn: u64, label: u64 }
+priv struct RescueGame { examples: Vec<VisitedExample>, rescues: Vec<Rescue>, lost: bool }
+
+fn rescue_rollout(s: State, h: [View], a: Action) -> u64 {
+    let state = step(s, a)
+    let history = h.to_vec()
+    history.push(observe(state))
+    while observe(state).outcome == Outcome.Playing {
+        state = step(state, explore(history))
+        history.push(observe(state))
+    }
+    score(state)
+}
+
+fn rescue_game(seed: u64, mode: Mode) -> RescueGame {
+    let state = start(seed, mode)
+    let history = [observe(state)].to_vec()
+    let actions = Vec.new<Action>()
+    let examples = Vec.new<VisitedExample>()
+    let rescues = Vec.new<Rescue>()
+    // Determine the baseline outcome first; winning games need no counterfactuals.
+    let baseline = state
+    let baseline_history = [observe(baseline)].to_vec()
+    while observe(baseline).outcome == Outcome.Playing {
+        baseline = step(baseline, explore(baseline_history))
+        baseline_history.push(observe(baseline))
+    }
+    let lost = score(baseline) == 0
+    while observe(state).outcome == Outcome.Playing {
+        let target: u64 = 0
+        if lost {
+            for label in 1..48 {
+                if rescue_rollout(state, history, hybrid_action(label, history)) == 1 {
+                    rescues.push(Rescue { turn: actions.len(), label })
+                    if target == 0 { target = label }
+                }
+            }
+        }
+        examples.push(VisitedExample { x: visited_inputs(history, actions), action: target })
+        let a = explore(history)
+        actions.push(a); state = step(state, a); history.push(observe(state))
+    }
+    RescueGame { examples, rescues, lost }
+}
+
+fn rescue_train(data: [VisitedExample]) -> HybridNet {
+    let initial = visited_initial()
+    let net = HybridNet { w: [0.0; 5088] }
+    for i in 0..5088 { net.w[i] = initial.w[i] }
+    for _ in 0..3 { for e in data {
+        let scores = hybrid_scores(net, e.x)
+        let weight = if e.action == 0 { 1.0 } else { 10.0 }
+        for a in 0..48 {
+            let delta = scores[a] - bit(a == e.action)
+            for i in 0..106 { net.w[a * 106 + i] = net.w[a * 106 + i] - 0.001 * weight * delta * e.x[i] }
+        }
+    } }
+    net
+}
+
+// Independent replay from the start, rather than the saved fork state.
+fn rescue_replay(seed: u64, mode: Mode, rescue: Rescue) -> u64 {
+    let state = start(seed, mode)
+    let history = [observe(state)].to_vec()
+    let turn: u64 = 0
+    while observe(state).outcome == Outcome.Playing {
+        let action = if turn == rescue.turn { hybrid_action(rescue.label, history) } else { explore(history) }
+        state = step(state, action); history.push(observe(state)); turn = turn + 1
+    }
+    score(state)
+}
+
+test "rescue labels replay and use visible histories" {
+    let seed: u64 = 18
+    let game = rescue_game(seed, Mode.Training)
+    let state = start(seed, Mode.Training)
+    let history = [observe(state)].to_vec()
+    let actions = Vec.new<Action>()
+    for example in game.examples {
+        assert example.x == visited_inputs(history, actions)
+        let action = explore(history)
+        actions.push(action); state = step(state, action); history.push(observe(state))
+    }
+    assert game.lost && game.rescues.len() == 1
+    assert game.rescues[0] == Rescue { turn: 2, label: 7 }
+    for rescue in game.rescues {
+        assert rescue_replay(seed, Mode.Training, rescue) == 1
+    }
+}
+
+test "rescue evaluation repeats" {
+    let game = rescue_game(0, Mode.Training)
+    let n = rescue_train(game.examples)
+    let again = rescue_train(game.examples)
+    assert n.w == again.w
+    for seed in 1000..1004 {
+        let a = hybrid_play(seed, n, false)
+        let b = hybrid_play(seed, again, false)
+        assert a.result == b.result && a.counts == b.counts
+    }
+}
+
+// Explicit diagnostic entry, not part of the default test suite.
+pub fn main() {
+    let data = Vec.new<VisitedExample>()
+    let losses: u64 = 0
+    let rescued: u64 = 0
+    let by_action: [u64; 48] = [0; 48]
+    for seed in 0..256 {
+        let game = rescue_game(seed, Mode.Training)
+        if game.lost { losses = losses + 1 }
+        if game.rescues.len() > 0 { rescued = rescued + 1 }
+        for rescue in game.rescues {
+            assert rescue_replay(seed, Mode.Training, rescue) == 1
+            dbg(seed); dbg(rescue.turn); dbg(rescue.label)
+            by_action[rescue.label] = by_action[rescue.label] + 1
+        }
+        for e in game.examples { data.push(e) }
+    }
+    dbg(losses); dbg(rescued); for i in 0..48 { dbg(by_action[i]) }
+    let net = rescue_train(data)
+    let learner = Result { won: 0, deaths: 0, timeout: 0, turns: 0 }
+    let forced = Result { won: 0, deaths: 0, timeout: 0, turns: 0 }
+    let gains: u64 = 0; let losses: u64 = 0; let ceiling: u64 = 0
+    let counts: [u64; 48] = [0; 48]
+    for seed in 1000..2000 {
+        let a = hybrid_play(seed, net, false)
+        let b = hybrid_play(seed, net, true)
+        add(mut learner, a.result); add(mut forced, b.result)
+        if a.result.won == 1 && b.result.won == 0 { gains = gains + 1 }
+        if a.result.won == 0 && b.result.won == 1 { losses = losses + 1 }
+        for i in 0..48 { counts[i] = counts[i] + a.counts[i] }
+        if b.result.won == 0 {
+            let game = rescue_game(seed, Mode.Test)
+            if game.rescues.len() > 0 { ceiling = ceiling + 1 }
+            for rescue in game.rescues { assert rescue_replay(seed, Mode.Test, rescue) == 1 }
+        }
+    }
+    dbg(learner); dbg(forced); dbg(gains); dbg(losses); for i in 0..48 { dbg(counts[i]) }; dbg(ceiling); ()
+}
