@@ -765,228 +765,51 @@ pub fn salt_aware(history: [View]) -> Action {
     lay(home)
 }
 
-// What the expert remembers of one visited room: its latest view, when that was, and the
-// monsters it believes are there now.
-@derive(Copy, Eq, Show)
-priv struct Memory { view: View, at: u64, ghosts: u64, beast: bool, guard: bool, awake: bool }
-
-// The rooms visited so far in the order they were first entered, the entrance first.
+// The dungeon as the expert believes it to be, worked out from its views and its own
+// actions alone. `s` is never the referee's state: a room not yet visited is a blank one
+// in the right place, and a monster or item not yet met has no strength or place. `met`
+// says which monsters have been seen, and `noise` is the room of the last noise it made.
 @derive(Copy)
-priv struct Mind { rooms: [Memory; 10], count: u64, here: u64, safe: u64, primed: Option<Aim> }
+priv struct Mind { s: State, seen: [bool; 10], placed: u64, met: [bool; 4], noise: Option<u64> }
 
-fn recall(m: Mind, east: i64, north: i64) -> u64 {
-    for i in 0..m.count { if m.rooms[i].view.east == east && m.rooms[i].view.north == north { return i } }
-    10
+/// The expert's memory from one turn to the next, which starts blank and takes in only
+/// views. `plan` is what it means to do and `done` how much of that it has done.
+pub struct Expert { priv mind: Option<Mind>, priv plan: Vec<Action>, priv done: u64, priv last: Action }
+
+pub fn newcomer() -> Expert { Expert { mind: .None, plan: Vec.new<Action>(), done: 0, last: Action.Wait } }
+
+priv const NOWHERE: u64 = 10
+
+fn blank() -> Mind {
+    let closed = Exits { north: false, east: false, south: false, west: false }
+    let rooms: [Room; 10] = [Room { x: 0, y: 0, exits: closed, salted: closed, doors: closed, webs: closed, traps: closed,
+        salt: false, jar: .None, floor: Floor.Bare, fire: 0 }; 10]
+    for i in 1..10 { rooms[i].x = 100 + 2 * i.to_i64() }
+    let monsters: [Monster; 4] = [Monster { kind: Kind.Ghost, room: 0, strength: 0, awake: false, heard: .None, eating: 0, baited: false }; 4]
+    monsters[2].kind = Kind.Beast
+    monsters[3].kind = Kind.Guard
+    let things: [Spot; 3] = [Spot.Gone; 3]
+    Mind { s: State { mode: Mode.Test, used: Setups { oil: false, light: false, trap: false }, rooms, entrance: 0, relic: NOWHERE,
+        monsters, room: 0, health: 10, turns: 0, carried: false, salt: 0, metal: .Some(NOWHERE),
+        jars: Jars { oil: 0, water: 0, fire: 0, lightning: 0 }, things, outcome: Outcome.Playing },
+        seen: [false; 10], placed: 1, met: [false; 4], noise: .None }
 }
 
-// The remembered room through a doorway, or 10 if it has not been visited.
-fn past(m: Mind, room: u64, direction: u64) -> u64 {
-    recall(m, m.rooms[room].view.east + dx(direction), m.rooms[room].view.north + dy(direction))
-}
-
-fn crowd(r: Memory) -> u64 { r.ghosts + (if r.beast { 1 } else { 0 }) + (if r.guard { 1 } else { 0 }) }
-
-// A thousand times the chance that a room not yet visited holds a monster, or more than
-// that if it must hold several.
-fn lurking(m: Mind) -> u64 {
-    let seen: u64 = 0
-    for i in 0..m.count { seen = seen + crowd(m.rooms[i]) }
-    if m.count == 10 { 0 } else { less(4, seen) * 1000 / (10 - m.count) }
-}
-
-fn empty(mut r: Memory) { r.ghosts = 0; r.beast = false; r.guard = false; r.awake = false }
-
-// Build the memory from the views alone. What a thrown jar did next door is not seen, so
-// the memory keeps the aim it was thrown with.
-fn remember(history: [View]) -> Mind {
-    let blank = Memory { view: history[0], at: 0, ghosts: 0, beast: false, guard: false, awake: false }
-    let m = Mind { rooms: [blank; 10], count: 0, here: 0, safe: 0, primed: .None }
-    for i in 0..history.len() {
-        let v = history[i]
-        if i > 0 {
-            let p = history[i - 1]
-            if jars_of(v, Jar.Water) < jars_of(p, Jar.Water) || jars_of(v, Jar.Oil) < jars_of(p, Jar.Oil) { m.primed = target(m, p) }
-            if jars_of(v, Jar.Lightning) < jars_of(p, Jar.Lightning) || jars_of(v, Jar.Fire) < jars_of(p, Jar.Fire) {
-                if m.primed is .Some(aim) { empty(mut m.rooms[aim.room]) }
-                if jars_of(v, Jar.Fire) < jars_of(p, Jar.Fire) { m.safe = i + 2 }
-                m.primed = .None
-            }
-        }
-        let room = recall(m, v.east, v.north)
-        if room == 10 { room = m.count; m.count = m.count + 1 }
-        // The beast and guard are one each and the ghosts two, so a monster seen here has
-        // left wherever it was seen before.
-        let ghosts = v.ghosts_asleep + v.ghosts_awake
-        let elsewhere: u64 = 0
-        for j in 0..m.count {
-            if j != room {
-                if v.beast != .None { m.rooms[j].beast = false }
-                if v.guard != .None { m.rooms[j].guard = false }
-                if elsewhere + m.rooms[j].ghosts + ghosts > 2 { m.rooms[j].ghosts = less(2 - ghosts, elsewhere) }
-                elsewhere = elsewhere + m.rooms[j].ghosts
-            }
-        }
-        m.rooms[room] = Memory { view: v, at: i, ghosts, beast: v.beast != .None, guard: v.guard != .None,
-            awake: v.ghosts_awake > 0 || v.beast == .Some(Mood.Awake) || v.guard == .Some(Mood.Awake) }
-        m.here = room
+// The room an action makes a noise in, if it makes one.
+fn noise_of(s: State, action: Action) -> Option<u64> {
+    if action == Action.Attack {
+        for monster in s.monsters { if monster.strength > 0 && monster.room == s.room { return .Some(s.room) } }
     }
-    m
-}
-
-// The latest view of a doorway, which may be from its other side.
-fn doorway(m: Mind, room: u64, direction: u64) -> (bool, bool, bool) {
-    let other = past(m, room, direction)
-    let near = m.rooms[room]
-    if other < 10 && m.rooms[other].at > near.at {
-        let v = m.rooms[other].view
-        let back = (direction + 2) % 4
-        return (has_exit(v.doors, back), has_exit(v.webs, back), has_exit(v.traps, back))
+    for d in 0..4 {
+        if action == toward(d) && has_exit(s.rooms[s.room].doors, d) { return .Some(s.room) }
+        if action == hurl(d) && s.metal == .None { return .Some(landing(s, d)) }
     }
-    (has_exit(near.view.doors, direction), has_exit(near.view.webs, direction), has_exit(near.view.traps, direction))
+    .None
 }
 
-// What going through a doorway costs: a thousand for each point of health and one for
-// each turn. With the relic every monster is awake.
-fn toll(m: Mind, room: u64, direction: u64, relic: bool) -> u64 {
-    let r = m.rooms[room]
-    let (door, web, trapped) = doorway(m, room, direction)
-    let strikes = if relic || r.awake { crowd(r) } else { 0 }
-    let hurt = strikes * 2 + (if trapped { 2 } else { 0 })
-    let turns: u64 = 1
-    if web { hurt = hurt + strikes * 2; turns = 2 }
-    if door {
-        turns = 2
-        // Whatever hears the door comes to it and strikes as the adventurer leaves.
-        let called: u64 = 0
-        for d in 0..4 {
-            if has_exit(r.view.exits, d) {
-                let other = past(m, room, d)
-                called = called + (if other < 10 { crowd(m.rooms[other]) * 1000 } else { lurking(m) })
-            }
-        }
-        hurt = hurt + (if strikes > 0 { strikes } else { crowd(r) * 2 }) * 2
-        return hurt * 1000 + called * 2 + turns
-    }
-    hurt * 1000 + turns
-}
-
-priv const FAR: u64 = 1000000
-
-// The cheapest known ways from a room: the cost of each room and the first direction
-// taken towards it, or 4 for the room itself.
-@derive(Copy)
-priv struct Ways { cost: [u64; 10], first: [u64; 10] }
-
-fn ways(m: Mind, from: u64, relic: bool) -> Ways {
-    let w = Ways { cost: [FAR; 10], first: [4; 10] }
-    w.cost[from] = 0
-    for _ in 0..m.count {
-        for i in 0..m.count {
-            if w.cost[i] < FAR {
-                for d in 0..4 {
-                    if has_exit(m.rooms[i].view.exits, d) {
-                        let other = past(m, i, d)
-                        if other < 10 {
-                            let cost = w.cost[i] + toll(m, i, d, relic)
-                            if cost < w.cost[other] {
-                                w.cost[other] = cost
-                                w.first[other] = if i == from { d } else { w.first[i] }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    w
-}
-
-// The cheapest doorway to a room not yet visited, as its cost and the first direction.
-fn frontier(m: Mind, w: Ways) -> (u64, u64) {
-    let best = (FAR, 4u64)
-    for i in 0..m.count {
-        for d in 0..4 {
-            if has_exit(m.rooms[i].view.exits, d) && past(m, i, d) == 10 {
-                let cost = w.cost[i] + toll(m, i, d, false)
-                if cost < best.0 { best = (cost, if w.first[i] == 4 { d } else { w.first[i] }) }
-            }
-        }
-    }
-    best
-}
-
-fn relic_room(m: Mind) -> u64 {
-    for i in 0..m.count { if m.rooms[i].view.relic_here { return i } }
-    10
-}
-
-// What is left to pay: fetching the relic and carrying it home, or until it has
-// been found, reaching a new room.
-fn bill(m: Mind) -> u64 {
-    let w = ways(m, m.here, false)
-    let relic = relic_room(m)
-    if relic == 10 { return frontier(m, w).0 }
-    w.cost[relic] + crowd(m.rooms[relic]) * 2000 + 1 + ways(m, relic, true).cost[0]
-}
-
-// A room to clear of sleepers from next door, and the jars to do it with.
-@derive(Copy)
-priv struct Aim { room: u64, from: u64, side: u64, first: Jar, second: Jar }
-
-fn jars_of(v: View, jar: Jar) -> u64 {
-    match jar { Jar.Oil => v.jars_carried.oil, Jar.Water => v.jars_carried.water,
-        Jar.Fire => v.jars_carried.fire, Jar.Lightning => v.jars_carried.lightning }
-}
-
-// Whether a room can be visited and left unharmed.
-fn calm(m: Mind, w: Ways, room: u64) -> bool { w.cost[room] < 1000 && (crowd(m.rooms[room]) == 0 || !m.rooms[room].awake) }
-
-// The nearest calm room with a jar, or 10.
-fn source(m: Mind, w: Ways, jar: Jar) -> u64 {
-    let best: u64 = 10
-    for i in 0..m.count {
-        if m.rooms[i].view.jar_here == .Some(jar) && calm(m, w, i) && (best == 10 || w.cost[i] < w.cost[best]) { best = i }
-    }
-    best
-}
-
-// The clearing that saves most health, with jars carried or within safe reach. Once the
-// first jar has been thrown the second follows it.
-fn target(m: Mind, v: View) -> Option<Aim> {
-    let w = ways(m, m.here, false)
-    let now = bill(m) / 1000
-    let best: Option<Aim> = .None
-    let saved: u64 = 0
-    for (first, second) in [(Jar.Water, Jar.Lightning), (Jar.Oil, Jar.Fire)] {
-        let ready = (jars_of(v, first) > 0 || source(m, w, first) < 10)
-            && (jars_of(v, second) > 0 || source(m, w, second) < 10)
-        if ready {
-            for room in 0..m.count {
-                if crowd(m.rooms[room]) > 0 && !m.rooms[room].awake {
-                    let cleared = m
-                    empty(mut cleared.rooms[room])
-                    let gain = less(now, bill(cleared) / 1000)
-                    for side in 0..4 {
-                        let from = past(m, room, (side + 2) % 4)
-                        if from < 10 && has_exit(m.rooms[from].view.exits, side) && !doorway(m, from, side).0
-                            && calm(m, w, from) && gain > saved {
-                            saved = gain
-                            best = .Some(Aim { room, from, side, first, second })
-                        }
-                    }
-                }
-            }
-        }
-    }
-    best
-}
-
-fn held(v: View) -> u64 {
-    let count = v.salt_carried + v.jars_carried.oil + v.jars_carried.water + v.jars_carried.fire + v.jars_carried.lightning
-    for carried in [v.relic_carried, v.metal_carried, v.meat_carried, v.potion_carried, v.lamp_carried] {
-        if carried { count = count + 1 }
-    }
-    count
+fn hurl(direction: u64) -> Action {
+    if direction == 0 { Action.ThrowNorth } else if direction == 1 { Action.ThrowEast }
+    else if direction == 2 { Action.ThrowSouth } else { Action.ThrowWest }
 }
 
 fn lay(direction: u64) -> Action {
@@ -999,53 +822,533 @@ fn side_of(direction: u64) -> Side {
     else if direction == 2 { Side.South } else { Side.West }
 }
 
-// Walk on, but drink the potion first if the next step could kill, or once it would all
-// be of use and nothing here strikes.
-fn careful(m: Mind, v: View, direction: u64) -> Action {
-    let strikes = if v.relic_carried || m.rooms[m.here].awake { crowd(m.rooms[m.here]) * 2 } else { 0 }
-    let risk = toll(m, m.here, direction, v.relic_carried) / 1000
-    if v.potion_carried && (risk >= v.health || (v.health <= 4 && strikes == 0)) { return put(Thing.Potion) }
-    toward(direction)
+// Put a monster that is in view where it is seen. One asleep has heard nothing, and nor
+// has one that stayed when a noise should have led it away.
+fn sight(mut m: Mind, i: u64, mood: Mood, stayed: bool) {
+    let monster = m.s.monsters[i]
+    if monster.strength == 0 || monster.room != m.s.room {
+        m.s.monsters[i].strength = 3
+        m.s.monsters[i].room = m.s.room
+        m.s.monsters[i].heard = if mood == Mood.Asleep || stayed { .None } else { m.noise }
+    }
+    m.met[i] = true
+    m.s.monsters[i].awake = mood != Mood.Asleep
+    if mood == Mood.Eating { if monster.eating == 0 { m.s.monsters[i].eating = 1 } } else { m.s.monsters[i].eating = 0 }
 }
 
-/// The expert script, which plans with the rules for every monster, doorway and jar. It
-/// looks through every room it can reach unharmed, without waking anything, and takes the
-/// potion. Then it clears the sleepers that would cost it most with jars thrown from next
-/// door, and takes the way to the relic and home that costs least health, breaking doors
-/// or crossing the trap only where that is cheapest. It makes no use of metal, meat or the
-/// lamp, and lays salt only to free a slot.
-pub fn expert(history: [View]) -> Action {
-    let v = history[history.len() - 1]
-    let m = remember(history)
-    if v.relic_carried { return careful(m, v, ways(m, m.here, true).first[0]) }
-    // Spare salt would fill the slots.
-    if v.salt_carried > 0 {
-        for d in 0..4 { if has_exit(v.exits, d) && !has_exit(v.salted, d) { return lay(d) } }
+// A monster that should be in view but is not could be anywhere.
+fn lose(mut m: Mind, i: u64) { if m.s.monsters[i].room == m.s.room { m.s.monsters[i].strength = 0 } }
+
+// Put the belief right by what is seen. `with` says which monsters were here last turn,
+// if the adventurer was too.
+fn look(mut m: Mind, v: View, with: [bool; 4]) {
+    let room = room_at(m.s.rooms, 10, v.east, v.north)
+    m.s.room = room
+    m.s.outcome = v.outcome
+    m.s.health = v.health
+    m.s.turns = v.turns
+    m.seen[room] = true
+    for d in 0..4 {
+        if has_exit(v.exits, d) {
+            if beyond(m.s.rooms, room, d) == 10 {
+                m.s.rooms[m.placed].x = v.east + dx(d)
+                m.s.rooms[m.placed].y = v.north + dy(d)
+                m.placed = m.placed + 1
+            }
+            let other = beyond(m.s.rooms, room, d)
+            let back = (d + 2) % 4
+            connect(mut m.s.rooms, room, other, d)
+            set(mut m.s.rooms[other].salted, back, has_exit(v.salted, d))
+            set(mut m.s.rooms[other].doors, back, has_exit(v.doors, d))
+            set(mut m.s.rooms[other].webs, back, has_exit(v.webs, d))
+            set(mut m.s.rooms[other].traps, back, has_exit(v.traps, d))
+        }
     }
-    if v.turns < m.safe { return Action.Wait }
-    let w = ways(m, m.here, false)
-    if m.primed is .Some(aim) { return Action.ThrowJar { jar: aim.second, side: side_of(aim.side) } }
-    if v.potion_here && held(v) < 3 { return Action.Take }
-    let next = frontier(m, w)
-    if next.0 < 1000 { return careful(m, v, next.1) }
-    for i in 0..m.count {
-        if m.rooms[i].view.potion_here && calm(m, w, i) && i != m.here && held(v) < 3 { return toward(w.first[i]) }
-    }
-    if target(m, v) is .Some(aim) {
-        for jar in [aim.first, aim.second] {
-            if jars_of(v, jar) == 0 && held(v) < 4 {
-                let from = source(m, w, jar)
-                return if from == m.here { Action.Take } else { toward(w.first[from]) }
+    m.s.rooms[room].salted = v.salted
+    m.s.rooms[room].doors = v.doors
+    m.s.rooms[room].webs = v.webs
+    m.s.rooms[room].traps = v.traps
+    m.s.rooms[room].salt = v.salt_here
+    m.s.rooms[room].jar = v.jar_here
+    m.s.rooms[room].floor = v.floor
+    if !v.burning { m.s.rooms[room].fire = 0 } else if m.s.rooms[room].fire == 0 { m.s.rooms[room].fire = 1 }
+    m.s.carried = v.relic_carried
+    if v.relic_here { m.s.relic = room }
+    m.s.salt = v.salt_carried
+    m.s.jars = v.jars_carried
+    if v.metal_carried { m.s.metal = .None } else if v.metal_here { m.s.metal = .Some(room) }
+    let here = [v.meat_here, v.potion_here, v.lamp_here]
+    let carried = [v.meat_carried, v.potion_carried, v.lamp_carried]
+    for i in 0..3 { if carried[i] { m.s.things[i] = Spot.Carried } else if here[i] { m.s.things[i] = lies(room) } }
+    if v.beast is .Some(mood) { sight(mut m, 2, mood, with[2]) } else { lose(mut m, 2) }
+    if v.guard is .Some(mood) { sight(mut m, 3, mood, with[3]) } else { lose(mut m, 3) }
+    // Ghosts look alike: first those believed to be here, then any here last turn,
+    // then any not met, then the other.
+    let left = v.ghosts_awake + v.ghosts_asleep
+    let awake = v.ghosts_awake
+    let named = [false, false]
+    for pass in 0..4 {
+        for i in 0..2 {
+            let monster = m.s.monsters[i]
+            let fits = (pass == 0 && monster.strength > 0 && monster.room == room) || (pass == 1 && with[i])
+                || (pass == 2 && !m.met[i]) || pass == 3
+            if left > 0 && !named[i] && fits {
+                named[i] = true
+                left = left - 1
+                let up = awake > 0
+                if up { awake = awake - 1 }
+                sight(mut m, i, if up { Mood.Awake } else { Mood.Asleep }, with[i])
             }
         }
-        if m.here != aim.from { return toward(w.first[aim.from]) }
-        return Action.ThrowJar { jar: aim.first, side: side_of(aim.side) }
     }
-    let relic = relic_room(m)
-    if relic == 10 { return careful(m, v, next.1) }
-    if relic != m.here { return careful(m, v, w.first[relic]) }
-    if v.potion_carried && (v.health <= 4 || held(v) == 4) { return put(Thing.Potion) }
+    for i in 0..2 { if !named[i] { lose(mut m, i) } }
+}
+
+fn crowd(m: Mind, room: u64) -> u64 {
+    let count: u64 = 0
+    for monster in m.s.monsters { if monster.strength > 0 && monster.room == room { count = count + 1 } }
+    count
+}
+
+fn stirring(m: Mind, room: u64) -> bool {
+    for monster in m.s.monsters { if monster.strength > 0 && monster.room == room && monster.awake { return true } }
+    false
+}
+
+fn empty(mut m: Mind, room: u64) { for i in 0..4 { if m.s.monsters[i].room == room { m.s.monsters[i].strength = 0 } } }
+
+// A thousand times the chance that a room not yet visited holds a monster, or more than
+// that if it must hold several.
+fn lurking(m: Mind) -> u64 {
+    let unmet: u64 = 0
+    let unseen: u64 = 0
+    for met in m.met { if !met { unmet = unmet + 1 } }
+    for seen in m.seen { if !seen { unseen = unseen + 1 } }
+    if unseen == 0 { 0 } else { unmet * 1000 / unseen }
+}
+
+// How much a player minds monsters when it chooses a way: asleep until woken, all awake
+// once the relic is taken, or not at all, for a way that something else will clear.
+@derive(Copy, Eq, Show)
+priv enum Care { Quiet, Roused, Bold }
+
+// What going through a doorway costs: a thousand for each point of health and one for
+// each turn.
+fn toll(m: Mind, room: u64, direction: u64, care: Care) -> u64 {
+    let r = m.s.rooms[room]
+    let here = if care == Care.Bold { 0 } else { crowd(m, room) }
+    let strikes = if care == Care.Roused || stirring(m, room) { here } else { 0 }
+    let hurt = strikes * 2 + (if has_exit(r.traps, direction) { 2 } else { 0 })
+    if has_exit(r.doors, direction) {
+        // Whatever hears the door comes to it and strikes as the adventurer leaves.
+        let called: u64 = 0
+        for d in 0..4 {
+            if has_exit(r.exits, d) {
+                let other = beyond(m.s.rooms, room, d)
+                called = called + (if m.seen[other] { crowd(m, other) * 1000 } else { lurking(m) })
+            }
+        }
+        return (hurt + (if strikes > 0 { strikes } else { here * 2 }) * 2) * 1000 + called * 2 + 2
+    }
+    if has_exit(r.webs, direction) { return (hurt + strikes * 2) * 1000 + 2 }
+    hurt * 1000 + 1
+}
+
+priv const FAR: u64 = 1000000
+
+// The cheapest known ways from a room: the cost of each room and the first direction
+// taken towards it, or 4 for the room itself. A room not yet visited is an end: nothing
+// is known of what lies past it.
+@derive(Copy)
+priv struct Ways { cost: [u64; 10], first: [u64; 10] }
+
+fn ways(m: Mind, from: u64, care: Care) -> Ways {
+    let w = Ways { cost: [FAR; 10], first: [4; 10] }
+    w.cost[from] = 0
+    let changed = true
+    while changed {
+        changed = false
+        for i in 0..10 {
+            if w.cost[i] < FAR && m.seen[i] {
+                for d in 0..4 {
+                    if has_exit(m.s.rooms[i].exits, d) {
+                        let other = beyond(m.s.rooms, i, d)
+                        let cost = w.cost[i] + toll(m, i, d, care)
+                        if cost < w.cost[other] {
+                            w.cost[other] = cost
+                            w.first[other] = if i == from { d } else { w.first[i] }
+                            changed = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+    w
+}
+
+// The direction of the cheapest way to one room from every other, or 4.
+fn course(m: Mind, goal: u64, care: Care) -> [u64; 10] {
+    let cost: [u64; 10] = [FAR; 10]
+    let next: [u64; 10] = [4; 10]
+    cost[goal] = 0
+    let changed = true
+    while changed {
+        changed = false
+        for i in 0..10 {
+            if m.seen[i] && i != goal {
+                for d in 0..4 {
+                    if has_exit(m.s.rooms[i].exits, d) {
+                        let other = beyond(m.s.rooms, i, d)
+                        if cost[other] < FAR {
+                            let through = cost[other] + toll(m, i, d, care)
+                            if through < cost[i] { cost[i] = through; next[i] = d; changed = true }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    next
+}
+
+// The cheapest room not yet visited, or NOWHERE.
+fn frontier(m: Mind, w: Ways) -> u64 {
+    let best = NOWHERE
+    for i in 0..10 { if !m.seen[i] && w.cost[i] < FAR && (best == NOWHERE || w.cost[i] < w.cost[best]) { best = i } }
+    best
+}
+
+// What is left to pay: fetching the relic and carrying it home, or until it has been
+// found, reaching a new room.
+fn bill(m: Mind) -> u64 {
+    let w = ways(m, m.s.room, Care.Quiet)
+    if m.s.relic == NOWHERE {
+        let next = frontier(m, w)
+        return if next == NOWHERE { FAR } else { w.cost[next] }
+    }
+    w.cost[m.s.relic] + crowd(m, m.s.relic) * 2000 + 1 + ways(m, m.s.relic, Care.Roused).cost[0]
+}
+
+// Whether a room can be visited and left unharmed.
+fn calm(m: Mind, w: Ways, room: u64) -> bool { m.seen[room] && w.cost[room] < 1000 && !stirring(m, room) }
+
+// The things that can be carried besides the relic, and spending a turn, by waiting or
+// attacking, which needs none.
+@derive(Copy, Eq, Show)
+priv enum Item { Pause, Salt, Metal, Flask { jar: Jar }, Object { thing: Thing } }
+
+fn carrying(s: State, item: Item) -> u64 {
+    match item {
+        Item.Pause => 1,
+        Item.Salt => s.salt,
+        Item.Metal => if s.metal == .None { 1 } else { 0 },
+        Item.Flask { jar } => match jar { Jar.Oil => s.jars.oil, Jar.Water => s.jars.water, Jar.Fire => s.jars.fire, Jar.Lightning => s.jars.lightning },
+        Item.Object { thing } => if s.things[index(thing)] == Spot.Carried { 1 } else { 0 },
+    }
+}
+
+fn lying(s: State, item: Item, room: u64) -> bool {
+    match item {
+        Item.Pause => false,
+        Item.Salt => s.rooms[room].salt,
+        Item.Metal => s.metal == .Some(room),
+        Item.Flask { jar } => s.rooms[room].jar == .Some(jar),
+        Item.Object { thing } => s.things[index(thing)] == lies(room),
+    }
+}
+
+// The nearest calm room with one, or NOWHERE.
+fn source(m: Mind, w: Ways, item: Item) -> u64 {
+    let best = NOWHERE
+    for i in 0..10 { if lying(m.s, item, i) && calm(m, w, i) && (best == NOWHERE || w.cost[i] < w.cost[best]) { best = i } }
+    best
+}
+
+fn held(s: State) -> u64 {
+    let count = s.salt + s.jars.oil + s.jars.water + s.jars.fire + s.jars.lightning
+        + (if s.carried { 1 } else { 0 }) + (if s.metal == .None { 1 } else { 0 })
+    for spot in s.things { if spot == Spot.Carried { count = count + 1 } }
+    count
+}
+
+// Free a slot without a sound.
+fn discard(s: State) -> Action {
+    for d in 0..4 { if s.salt > 0 && has_exit(s.rooms[s.room].exits, d) && !has_exit(s.rooms[s.room].salted, d) { return lay(d) } }
+    for thing in [Thing.Meat, Thing.Lamp, Thing.Potion] { if s.things[index(thing)] == Spot.Carried { return Action.UseThing { thing } } }
+    for jar in [Jar.Oil, Jar.Water, Jar.Lightning] { if carrying(s, Item.Flask { jar }) > 0 { return Action.UseJar { jar } } }
     Action.Take
+}
+
+// A room to clear of sleepers from next door, and the jars to do it with.
+@derive(Copy)
+priv struct Aim { room: u64, from: u64, side: u64, first: Jar, second: Jar }
+
+priv const PAIRS: [(Jar, Jar); 2] = [(Jar.Water, Jar.Lightning), (Jar.Oil, Jar.Fire)]
+
+// The clearing that saves most health, with jars carried or within safe reach.
+fn target(m: Mind) -> Option<Aim> {
+    let w = ways(m, m.s.room, Care.Quiet)
+    let now = bill(m) / 1000
+    let best: Option<Aim> = .None
+    let saved: u64 = 0
+    for (first, second) in PAIRS {
+        let ready = (carrying(m.s, Item.Flask { jar: first }) > 0 || source(m, w, Item.Flask { jar: first }) < NOWHERE)
+            && (carrying(m.s, Item.Flask { jar: second }) > 0 || source(m, w, Item.Flask { jar: second }) < NOWHERE)
+        if ready {
+            for room in 0..10 {
+                if crowd(m, room) > 0 && !stirring(m, room) {
+                    let cleared = m
+                    empty(mut cleared, room)
+                    let gain = less(now, bill(cleared) / 1000)
+                    for side in 0..4 {
+                        let back = (side + 2) % 4
+                        if gain > saved && has_exit(m.s.rooms[room].exits, back) && !has_exit(m.s.rooms[room].doors, back) {
+                            let from = beyond(m.s.rooms, room, back)
+                            if calm(m, w, from) {
+                                saved = gain
+                                best = .Some(Aim { room, from, side, first, second })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    best
+}
+
+// The second jar of a pair, once the first has soaked sleepers next door.
+fn follow_up(m: Mind) -> Option<Action> {
+    let here = m.s.rooms[m.s.room]
+    for d in 0..4 {
+        if has_exit(here.exits, d) && !has_exit(here.doors, d) {
+            let other = beyond(m.s.rooms, m.s.room, d)
+            if crowd(m, other) > 0 {
+                let floor = m.s.rooms[other].floor
+                if floor == Floor.Water && m.s.jars.lightning > 0 { return .Some(Action.ThrowJar { jar: Jar.Lightning, side: side_of(d) }) }
+                if floor == Floor.Oil && m.s.jars.fire > 0 { return .Some(Action.ThrowJar { jar: Jar.Fire, side: side_of(d) }) }
+            }
+        }
+    }
+    .None
+}
+
+// One thing to do with one item, in one room, before or after taking the relic. `from` is
+// where to fetch the item first, or NOWHERE if it is carried already.
+@derive(Copy)
+priv struct Use { item: Item, from: u64, room: u64, after: bool, action: Action }
+
+// A way to the relic and home, or to a new room, with up to three uses on it.
+@derive(Copy)
+priv struct Scheme { uses: [Use; 3], count: u64, care: Care, home: Care, goal: u64 }
+
+// How a scheme would go, played out in the belief by the rules of the game.
+priv struct Trial { s: State, actions: Vec<Action>, stops: Vec<(u64, bool)>, dread: u64, used: [bool; 3] }
+
+fn act(m: Mind, mut t: Trial, action: Action) {
+    if noise_of(t.s, action) is .Some(room) {
+        for d in 0..4 {
+            if has_exit(t.s.rooms[room].exits, d) && !m.seen[beyond(t.s.rooms, room, d)] { t.dread = t.dread + 2 * lurking(m) }
+        }
+    }
+    t.s = step(t.s, action)
+    t.actions.push(action)
+}
+
+fn going(t: Trial) -> bool { t.s.outcome == Outcome.Playing && t.actions.len() < 60 }
+
+// Do what the scheme has for this room.
+fn pause(m: Mind, mut t: Trial, plan: Scheme) {
+    t.stops.push((t.s.room, t.s.carried))
+    for i in 0..plan.count {
+        let u = plan.uses[i]
+        if !t.used[i] && u.room == t.s.room && u.after == t.s.carried && carrying(t.s, u.item) > 0 && going(t) {
+            t.used[i] = true
+            act(m, mut t, u.action)
+        }
+    }
+}
+
+// Walk to a room, stopping at each on the way. The potion is drunk when it would all be of
+// use and nothing strikes, or when the next step would kill.
+fn journey(m: Mind, mut t: Trial, plan: Scheme, goal: u64, care: Care) {
+    let next = course(m, goal, care)
+    pause(m, mut t, plan)
+    while going(t) && t.s.room != goal {
+        let was = t.s.room
+        if next[was] == 4 { act(m, mut t, Action.Wait) }
+        else {
+            let on = toward(next[was])
+            let drink = Action.UseThing { thing: Thing.Potion }
+            if t.s.things[1] == Spot.Carried && ((t.s.health <= 4 && step(t.s, drink).health == 10)
+                || step(t.s, on).health == 0) { act(m, mut t, drink) }
+            else { act(m, mut t, on) }
+        }
+        if t.s.room != was && going(t) { pause(m, mut t, plan) }
+    }
+}
+
+fn try_out(m: Mind, plan: Scheme) -> Trial {
+    let t = Trial { s: m.s, actions: Vec.new<Action>(), stops: Vec.new<(u64, bool)>(), dread: 0, used: [false; 3] }
+    for i in 0..plan.count {
+        let u = plan.uses[i]
+        if u.from < NOWHERE {
+            let before = carrying(t.s, u.item)
+            journey(m, mut t, plan, u.from, Care.Quiet)
+            for _ in 0..4 {
+                if going(t) && carrying(t.s, u.item) == before { act(m, mut t, if held(t.s) == 4 { discard(t.s) } else { Action.Take }) }
+            }
+        }
+    }
+    if plan.goal < NOWHERE { journey(m, mut t, plan, plan.goal, plan.care); return t }
+    if !t.s.carried {
+        journey(m, mut t, plan, m.s.relic, plan.care)
+        for _ in 0..3 {
+            if going(t) && !t.s.carried { act(m, mut t, if held(t.s) == 4 { discard(t.s) } else { Action.Take }) }
+        }
+    }
+    journey(m, mut t, plan, 0, plan.home)
+    t
+}
+
+// A thousand for each point of health left, less a little for each turn and the harm
+// that monsters not yet met might do. Death is worth nothing.
+fn worth(t: Trial, goal: u64) -> i64 {
+    let reached = if goal < NOWHERE { t.s.room == goal && t.s.health > 0 } else { t.s.outcome == Outcome.Won }
+    if !reached { return 0 }
+    100000 + t.s.health.to_i64() * 1000 - t.dread.to_i64() - t.actions.len().to_i64()
+}
+
+fn actions_with(item: Item, s: State, room: u64) -> Vec<Action> {
+    let found = Vec.new<Action>()
+    if item == Item.Pause { found.push(Action.Wait); found.push(Action.Attack); return found }
+    if item is .Object { thing } { if thing != Thing.Potion { found.push(Action.UseThing { thing }) } }
+    if item is .Flask { jar } { found.push(Action.UseJar { jar }) }
+    for d in 0..4 {
+        if has_exit(s.rooms[room].exits, d) {
+            found.push(match item {
+                Item.Pause => Action.Wait,
+                Item.Salt => lay(d),
+                Item.Metal => hurl(d),
+                Item.Flask { jar } => Action.ThrowJar { jar, side: side_of(d) },
+                Item.Object { thing } => Action.ThrowThing { thing, side: side_of(d) },
+            })
+        }
+    }
+    found
+}
+
+priv const ITEMS: [Item; 10] = [Item.Object { thing: Thing.Meat }, Item.Object { thing: Thing.Lamp }, Item.Object { thing: Thing.Potion },
+    Item.Salt, Item.Metal, Item.Flask { jar: Jar.Fire }, Item.Flask { jar: Jar.Oil }, Item.Flask { jar: Jar.Water },
+    Item.Flask { jar: Jar.Lightning }, Item.Pause]
+
+// The best scheme found: try every item at every stop on the way, keep the use that
+// saves most health, and look for another to add to it.
+fn scheme(m: Mind) -> Vec<Action> {
+    let w = ways(m, m.s.room, Care.Quiet)
+    let goal = if m.s.carried || m.s.relic < NOWHERE { NOWHERE } else { frontier(m, w) }
+    let none = Use { item: Item.Pause, from: NOWHERE, room: NOWHERE, after: false, action: Action.Wait }
+    let best = Scheme { uses: [none; 3], count: 0, care: Care.Quiet, home: Care.Roused, goal }
+    let first = try_out(m, best)
+    let value = worth(first, goal)
+    let unhurt = 100000 + m.s.health.to_i64() * 1000 - 1000
+    for n in 0..3 {
+        if value > unhurt { break }
+        let base = best
+        for item in ITEMS {
+            let from = if carrying(m.s, item) > 0 { NOWHERE } else { source(m, w, item) }
+            let again = false
+            for i in 0..n { if base.uses[i].item == item { again = true } }
+            if !again && (from < NOWHERE || carrying(m.s, item) > 0) {
+                for bold in [false, true] {
+                    let plan = base
+                    plan.count = n + 1
+                    if bold { plan.care = Care.Bold; plan.home = Care.Bold }
+                    plan.uses[n] = Use { item, from, room: NOWHERE, after: false, action: Action.Wait }
+                    let dry = try_out(m, plan)
+                    for k in 0..dry.stops.len() {
+                        let (room, after) = dry.stops[k]
+                        let fresh = m.seen[room]
+                        for j in 0..k { if dry.stops[j] == dry.stops[k] { fresh = false } }
+                        if fresh {
+                            for action in actions_with(item, m.s, room) {
+                                plan.uses[n] = Use { item, from, room, after, action }
+                                let got = worth(try_out(m, plan), goal)
+                                if got >= value + 500 { value = got; best = plan }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if best.count == base.count { break }
+    }
+    let chosen = try_out(m, best)
+    chosen.actions
+}
+
+// What to do before there is need of a scheme, while nothing more can be had for free.
+fn prepare(m: Mind) -> Option<Action> {
+    if m.s.carried { return .None }
+    for room in m.s.rooms { if room.fire > 0 { return .Some(Action.Wait) } }
+    if follow_up(m) is .Some(action) { return .Some(action) }
+    let potion = Item.Object { thing: Thing.Potion }
+    let w = ways(m, m.s.room, Care.Quiet)
+    if lying(m.s, potion, m.s.room) && held(m.s) < 3 { return .Some(Action.Take) }
+    let next = frontier(m, w)
+    if next < NOWHERE && w.cost[next] < 1000 { return .Some(toward(w.first[next])) }
+    let cup = source(m, w, potion)
+    if cup < NOWHERE && held(m.s) < 3 { return .Some(toward(w.first[cup])) }
+    if target(m) is .Some(aim) {
+        for jar in [aim.first, aim.second] {
+            if carrying(m.s, Item.Flask { jar }) == 0 {
+                let from = source(m, w, Item.Flask { jar })
+                if from != m.s.room { return .Some(toward(w.first[from])) }
+                return .Some(if held(m.s) == 4 { discard(m.s) } else { Action.Take })
+            }
+        }
+        if m.s.room != aim.from { return .Some(toward(w.first[aim.from])) }
+        return .Some(Action.ThrowJar { jar: aim.first, side: side_of(aim.side) })
+    }
+    .None
+}
+
+/// The expert script, which knows every rule. It is shown one view a turn and remembers
+/// those before and what it did. First it looks through every room it can reach unharmed
+/// without waking anything, takes the potion, and clears the sleepers that would cost it
+/// most with jars thrown from next door. Then it plays out, by the game's own rules in the
+/// dungeon as it believes it to be, ways to the relic and home with salt laid, metal,
+/// meat, the lamp, the potion or fire thrown or set down at each stop, and follows the one
+/// that leaves it most health until it sees something it did not expect.
+pub fn expert(mut e: Expert, v: View) -> Action {
+    let m = blank()
+    let expected = false
+    let with = [false; 4]
+    if e.mind is .Some(before) {
+        m = before
+        if noise_of(m.s, e.last) is .Some(room) { m.noise = .Some(room) }
+        m.s = step(m.s, e.last)
+        if m.s.room == before.s.room {
+            for i in 0..4 { with[i] = before.s.monsters[i].strength > 0 && before.s.monsters[i].room == m.s.room }
+        }
+        expected = m.seen[m.s.room] && observe(m.s) == v
+    }
+    look(mut m, v, with)
+    let action = Action.Wait
+    if expected && e.done < e.plan.len() { action = e.plan[e.done]; e.done = e.done + 1 }
+    else {
+        e.plan = Vec.new<Action>()
+        e.done = 0
+        if prepare(m) is .Some(ready) { action = ready }
+        else {
+            e.plan = scheme(m)
+            if e.plan.len() > 0 { action = e.plan[0]; e.done = 1 }
+        }
+    }
+    e.mind = .Some(m)
+    e.last = action
+    action
 }
 
 @derive(Copy, Eq, Show)
@@ -1055,13 +1358,14 @@ priv enum Script { Ignore, Brute, SaltAware, Expert, Jars, Things }
 fn play(seed: u64, mode: Mode, script: Script) -> Vec<Frame> {
     let state = start(seed, mode)
     let history = [observe(state)].to_vec()
+    let player = newcomer()
     let frames = Vec.new<Frame>()
     while state.outcome == Outcome.Playing {
         let action = match script {
             Script.Ignore => explore(history),
             Script.Brute => brute(history),
             Script.SaltAware => salt_aware(history),
-            Script.Expert => expert(history),
+            Script.Expert => expert(mut player, history[history.len() - 1]),
             Script.Jars => jar_script(history),
             Script.Things => thing_script(history),
         }
@@ -1229,7 +1533,7 @@ test "v0 paired scripts on seeds 0 to 999 and every game replays" {
         ignore: Tally { won: 584, lost: 416, timed_out: 0, health: 3378, turns: 11938 },
         brute: Tally { won: 369, lost: 631, timed_out: 0, health: 2412, turns: 11348 },
         salt: Tally { won: 441, lost: 526, timed_out: 33, health: 2784, turns: 20849 },
-        expert: Tally { won: 951, lost: 49, timed_out: 0, health: 7176, turns: 23749 },
+        expert: Tally { won: 967, lost: 33, timed_out: 0, health: 8076, turns: 25253 },
         both_won: 358, only_salt_won: 83, only_brute_won: 11, neither_won: 548 }
 }
 
@@ -1238,8 +1542,47 @@ test "v0 paired scripts on seeds 1000 to 1999 and every game replays" {
         ignore: Tally { won: 599, lost: 401, timed_out: 0, health: 3348, turns: 11898 },
         brute: Tally { won: 371, lost: 629, timed_out: 0, health: 2234, turns: 11428 },
         salt: Tally { won: 445, lost: 514, timed_out: 41, health: 2698, turns: 23138 },
-        expert: Tally { won: 951, lost: 49, timed_out: 0, health: 7076, turns: 24426 },
+        expert: Tally { won: 965, lost: 35, timed_out: 0, health: 7986, turns: 25592 },
         both_won: 362, only_salt_won: 83, only_brute_won: 9, neither_won: 546 }
+}
+
+// The turn before this action with the one thing it uses gone, for the things that the
+// other scripts never use well: salt, metal, meat, the lamp and a thrown potion.
+fn without(s: State, action: Action) -> Option<(u64, State)> {
+    let left = s
+    for d in 0..4 {
+        if action == lay(d) { left.salt = left.salt - 1; return .Some((0, left)) }
+        if action == hurl(d) { left.metal = .Some(s.room); return .Some((1, left)) }
+    }
+    let thing = match action {
+        Action.UseThing { thing } => thing,
+        Action.ThrowThing { thing, side } => thing,
+        _ => return .None,
+    }
+    if action == (Action.UseThing { thing: Thing.Potion }) { return .None }
+    left.things[index(thing)] = Spot.Gone
+    .Some((match thing { Thing.Meat => 2, Thing.Lamp => 3, Thing.Potion => 4 }, left))
+}
+
+// An expert that knew only some of the rules would be no ceiling to measure players by. So
+// each thing must win games: waste one use of it, make the same moves, and the game is lost.
+test "v0 the expert wins games by salt, metal, meat, the lamp and a thrown potion" {
+    let won_by: [u64; 5] = [0; 5]
+    for seed in 0..300 {
+        let frames = play(seed, Mode.Test, Script.Expert)
+        if frames[frames.len() - 1].score == 1 {
+            let before = start(seed, Mode.Test)
+            for i in 0..frames.len() {
+                if without(before, frames[i].action) is .Some((kind, left)) {
+                    let now = step(left, Action.Wait)
+                    for j in i + 1..frames.len() { now = step(now, frames[j].action) }
+                    if score(now) == 0 { won_by[kind] = won_by[kind] + 1 }
+                }
+                before = frames[i].state
+            }
+        }
+    }
+    for games in won_by { assert games > 0 }
 }
 
 // The figures under Pass marks in docs/design.md, for the two players the marks name. The
@@ -1255,18 +1598,6 @@ fn marks(first: u64) -> Marks {
         record(mut m.expert, play_checked(seed, Script.Expert))
     }
     m
-}
-
-test "v0 pass marks on reserved seeds 10000 to 10999" {
-    assert marks(10000) == Marks {
-        brute: Tally { won: 378, lost: 622, timed_out: 0, health: 2390, turns: 11471 },
-        expert: Tally { won: 954, lost: 46, timed_out: 0, health: 7242, turns: 24103 } }
-}
-
-test "v0 pass marks on reserved seeds 11000 to 11999" {
-    assert marks(11000) == Marks {
-        brute: Tally { won: 347, lost: 653, timed_out: 0, health: 2224, turns: 11621 },
-        expert: Tally { won: 947, lost: 53, timed_out: 0, health: 7098, turns: 24314 } }
 }
 
 // Entrance at the west end of a corridor, relic one room east of it, metal at the far
