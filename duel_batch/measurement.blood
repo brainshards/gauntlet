@@ -1,0 +1,86 @@
+namespace duel_batch.measurement
+
+// A disposable measurement driver for the existing observation-only journey policies.
+@derive(Copy, Eq, Show)
+struct Totals { turns: u64, wins: u64, health: u64 }
+
+fn action(v: journey.View, clue: bool) -> journey.Action {
+    if v.ghost_present && !v.salted {
+        if clue && v.clue_salt { return journey.Action.Salt }
+        return journey.Action.Attack
+    }
+    if v.relic_here { return journey.Action.Take }
+    if v.room == 0 {
+        if v.relic_carried { return journey.Action.Exit }
+        return journey.Action.Left
+    }
+    if v.room == 3 { return journey.Action.Left }
+    if v.relic_carried { journey.Action.Left } else { journey.Action.Right }
+}
+
+fn batch(repeats: u64, trace: bool) -> Totals {
+    let totals = Totals { turns: 0, wins: 0, health: 0 }
+    let consumed: u64 = 0
+    for _ in 0..repeats {
+        for seed in 0..2000 {
+            for policy in 0..3 {
+                let state = journey.start(seed)
+                let frames = Vec.new<journey.Frame>()
+                let view = journey.observe(state)
+                while view.outcome == journey.Outcome.Playing {
+                    // Policies 0 and 2 are brute and clue-blanked respectively.
+                    let input = action(view, policy == 1)
+                    state = journey.step(state, input)
+                    view = journey.observe(state)
+                    if trace {
+                        frames.push(journey.Frame { action: input, state, view, score: journey.score(state) })
+                    }
+                }
+                if trace {
+                    for frame in frames {
+                        if frame.state == state { consumed = consumed + 1 }
+                        if frame.action == journey.Action.Exit { consumed = consumed + 1 }
+                        consumed = consumed + frame.view.health + frame.score + frame.view.turns
+                    }
+                }
+                totals.turns = totals.turns + view.turns
+                totals.health = totals.health + view.health
+                totals.wins = totals.wins + journey.score(state)
+            }
+        }
+    }
+    consumed.black_box()
+    totals
+}
+
+test "measurement trace parity and documented outcomes" {
+    let off = batch(1, false)
+    let on = batch(1, true)
+    assert off == on
+    assert off.turns == 47000 && off.wins == 4000 && off.health == 28000
+}
+
+fn trial(trace: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let before = std.perf.now_ns()
+    let totals = batch(1000, trace)
+    let elapsed = std.perf.now_ns() - before
+    let line = "trace=$trace ns=$elapsed turns=${totals.turns} wins=${totals.wins} health=${totals.health}\n"
+    std.sys.Stdio.write_out(line)?
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.contains("--off") { trial(false)? }
+        else if args.contains("--on") { trial(true)? }
+        else {
+            // Warm both paths before collecting alternating paired trials.
+            batch(10, false).turns.black_box()
+            batch(10, true).turns.black_box()
+            for pair in 0..6 {
+                if pair % 2 == 0 { trial(false)?; trial(true)? }
+                else { trial(true)?; trial(false)? }
+            }
+        }
+    }
+}

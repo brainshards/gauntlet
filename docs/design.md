@@ -56,6 +56,10 @@ In each set, clue-aware wins and brute loses on 500 paired starts; the reverse o
 
 For a contrast, seed 0 has a ghost on the chosen arm and in the relic room. Brute's post-action health is `Left:10, Attack:8, Attack:6, Attack:4, Right:4, Attack:2, Attack:0`: it dies on turn 7. Clue-aware's is `Left:10, Salt:10, Right:10, Salt:10, Take:10, Left:10, Left:10, Exit:10`: it wins on turn 8. The blanked policy follows the brute trace. The command prints private diagnostic frames for these three runs and replays their actions, checking every state, observation and score; traced and untraced terminal results are checked for parity. These diagnostic frames are never policy input. Steady-state timing is outside this comparison.
 
+### Steady-state tracing costs
+
+The [multi-room tracing measurement](journey-tracing-measurement.md) reports warmed, alternating trace-off/on batch timings and separate executable peak RSS. It is a disposable experiment and does not change the pass marks below.
+
 ## What we want to find out
 
 1. Can an AI discover how a world works by playing in it, without being told?
