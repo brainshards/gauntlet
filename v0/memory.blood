@@ -1,0 +1,154 @@
+namespace v0
+
+// Separate experiment: the richer control in ladder.blood remains untouched.
+priv const MEMORY_WIDTH: u64 = 98
+@derive(Copy)
+priv struct MemoryExample { x: [f64; 98], action: u64 }
+priv struct MemoryNet { w: [f64; 4998] }
+@derive(Copy, Show)
+priv struct MemoryRun { result: Result, unchanged: u64, return_two: u64 }
+
+// h contains decision views up to and including the current view. Actions contain
+// the actions actually taken between these views, not the expert's suggestions.
+fn memory_inputs(h: [View], actions: [Action]) -> [f64; 98] {
+    let x: [f64; 98] = [0.0; 98]
+    let rich = ladder_inputs(h, true)
+    for i in 0..44 { x[i] = rich[i] }
+    if actions.len() == 0 { x[95] = 1.0 }
+    else { x[44 + ladder_label(actions[actions.len() - 1])] = 1.0 }
+    let n = h.len()
+    if n >= 2 { x[96] = bit(h[n - 1] == h[n - 2]) }
+    if n >= 3 { x[97] = bit(h[n - 1] == h[n - 3]) }
+    x
+}
+
+@overflow(wrap)
+fn memory_initial() -> MemoryNet {
+    let n = MemoryNet { w: [0.0; 4998] }
+    let r: u64 = 12345
+    for i in 0..4998 {
+        r = r * 6364136223846793005 + 1442695040888963407
+        n.w[i] = ((r >> 32) % 2001).to_f64() / 100000.0 - 0.01
+    }
+    n
+}
+fn memory_scores(n: MemoryNet, x: [f64; 98]) -> [f64; 51] {
+    let s: [f64; 51] = [0.0; 51]
+    for a in 0..51 { for i in 0..MEMORY_WIDTH { s[a] = s[a] + n.w[a * MEMORY_WIDTH + i] * x[i] } }
+    s
+}
+fn memory_select(n: MemoryNet, h: [View], actions: [Action]) -> Action {
+    let s = memory_scores(n, memory_inputs(h, actions))
+    let best = 0
+    for a in 1..51 { if s[a] > s[best] { best = a } }
+    choices()[best]
+}
+fn memory_train() -> MemoryNet {
+    let data = Vec.new<MemoryExample>()
+    for seed in 0..LADDER_DEMOS {
+        let s = start(seed, Mode.Training)
+        let h = [observe(s)].to_vec()
+        let actions = Vec.new<Action>()
+        let e = newcomer()
+        while observe(s).outcome == Outcome.Playing {
+            let a = expert(mut e, observe(s))
+            let label = ladder_label(a)
+            assert label < 51
+            data.push(MemoryExample { x: memory_inputs(h, actions), action: label })
+            actions.push(a); s = step(s, a); h.push(observe(s))
+        }
+    }
+    let n = memory_initial()
+    for _ in 0..3 { for e in data {
+        let s = memory_scores(n, e.x)
+        for a in 0..51 {
+            let delta = s[a] - bit(a == e.action)
+            for i in 0..MEMORY_WIDTH { n.w[a * MEMORY_WIDTH + i] = n.w[a * MEMORY_WIDTH + i] - 0.01 * delta * e.x[i] }
+        }
+    } }
+    n
+}
+fn memory_play(seed: u64, control: LadderNet, n: MemoryNet, variant: bool) -> MemoryRun {
+    let s = start(seed, Mode.Test)
+    let h = [observe(s)].to_vec()
+    let actions = Vec.new<Action>()
+    let unchanged: u64 = 0
+    let return_two: u64 = 0
+    while observe(s).outcome == Outcome.Playing {
+        let x = memory_inputs(h, actions)
+        if x[96] == 1.0 { unchanged = unchanged + 1 }
+        if x[97] == 1.0 { return_two = return_two + 1 }
+        let a = if variant { memory_select(n, h, actions) } else { ladder_select(control, h) }
+        actions.push(a); s = step(s, a); h.push(observe(s))
+    }
+    let v = observe(s)
+    MemoryRun { result: Result { won: score(s), deaths: if v.health == 0 { 1 } else { 0 }, timeout: if v.health > 0 && v.outcome == Outcome.Lost { 1 } else { 0 }, turns: v.turns }, unchanged, return_two }
+}
+
+test "memory scripted histories reset and observation isolation" {
+    let a = observe(start(0, Mode.Training))
+    let b = a; b.east = b.east + 1
+    let x = memory_inputs([a], [])
+    assert x[95] == 1.0 && x[96] == 0.0 && x[97] == 0.0
+    for i in 44..95 { assert x[i] == 0.0 }
+    let x = memory_inputs([a, a], [Action.North])
+    assert x[44] == 1.0 && x[95] == 0.0 && x[96] == 1.0 && x[97] == 0.0
+    let x = memory_inputs([a, b, a], [Action.North, Action.South])
+    assert x[46] == 1.0 && x[44] == 0.0 && x[96] == 0.0 && x[97] == 1.0
+    let x = memory_inputs([a, a, a], [Action.Wait, Action.Read])
+    assert x[94] == 1.0 && x[96] == 1.0 && x[97] == 1.0
+    let reset = memory_inputs([a], [])
+    assert reset == memory_inputs([a], []) && reset[95] == 1.0 && reset[94] == 0.0 && reset[96] == 0.0 && reset[97] == 0.0
+    let matched = false
+    for seed in 0..64 {
+        let s = start(seed, Mode.Training); let t = start(seed, Mode.Test)
+        if observe(s) == observe(t) {
+            assert s != t
+            assert memory_inputs([observe(s)], []) == memory_inputs([observe(t)], [])
+            assert memory_inputs([observe(s), observe(s)], [Action.Wait]) == memory_inputs([observe(t), observe(t)], [Action.Wait])
+            matched = true
+        }
+    }
+    assert matched
+}
+
+test "memory paired development experiment" {
+    let control = ladder_train(3)
+    // Measure the unchanged control before fitting or evaluating the variant.
+    let empty = memory_initial()
+    let total = Result { won: 0, deaths: 0, timeout: 0, turns: 0 }
+    let repeats: [u64; 2] = [0; 2]
+    for seed in 1000..2000 {
+        let r = memory_play(seed, control, empty, false)
+        add(mut total, r.result)
+        if r.result.timeout == 1 { repeats[0] = repeats[0] + r.unchanged; repeats[1] = repeats[1] + r.return_two }
+    }
+    assert total.won == 346 && total.deaths == 251 && total.timeout == 403
+    dbg(total); dbg(repeats[0]); dbg(repeats[1])
+    let n = memory_train(); let again = memory_train()
+    assert n.w == again.w
+    let first = memory_play(1000, control, n, true)
+    let replay = memory_play(1000, control, again, true)
+    assert first.result == replay.result && first.unchanged == replay.unchanged && first.return_two == replay.return_two
+    let variant = Result { won: 0, deaths: 0, timeout: 0, turns: 0 }
+    let vr: [u64; 2] = [0; 2]
+    // Pairs: variant-only, control-only, variant-only vs ignore, ignore-only,
+    // variant-only vs brute, brute-only.
+    let paired: [u64; 6] = [0; 6]
+    for seed in 1000..2000 {
+        let a = memory_play(seed, control, n, true)
+        let c = memory_play(seed, control, n, false)
+        let ig = from_frames(play(seed, Mode.Test, Script.Ignore))
+        let br = from_frames(play(seed, Mode.Test, Script.Brute))
+        add(mut variant, a.result)
+        if a.result.timeout == 1 { vr[0] = vr[0] + a.unchanged; vr[1] = vr[1] + a.return_two }
+        if a.result.won == 1 && c.result.won == 0 { paired[0] = paired[0] + 1 }
+        if a.result.won == 0 && c.result.won == 1 { paired[1] = paired[1] + 1 }
+        if a.result.won == 1 && ig.won == 0 { paired[2] = paired[2] + 1 }
+        if a.result.won == 0 && ig.won == 1 { paired[3] = paired[3] + 1 }
+        if a.result.won == 1 && br.won == 0 { paired[4] = paired[4] + 1 }
+        if a.result.won == 0 && br.won == 1 { paired[5] = paired[5] + 1 }
+    }
+    dbg(variant); dbg(vr[0]); dbg(vr[1])
+    for i in 0..6 { dbg(paired[i]) }
+}
