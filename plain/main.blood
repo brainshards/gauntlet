@@ -33,17 +33,26 @@ fn jar_name(jar: Option<v0.Jar>) -> str {
 // What lies on the floor of a room, for the room itself and for the room list.
 fn ground(view: v0.View) -> str {
     let floor = match view.floor { v0.Floor.Bare => "bare", v0.Floor.Oil => "oil", v0.Floor.Water => "water" }
-    "relic=${view.relic_here} salt=${view.salt_here} metal=${view.metal_here} jar=${jar_name(view.jar_here)} floor=$floor burning=${view.burning}"
+    "relic=${view.relic_here} salt=${view.salt_here} metal=${view.metal_here} jar=${jar_name(view.jar_here)} meat=${view.meat_here} potion=${view.potion_here} lamp=${view.lamp_here} floor=$floor burning=${view.burning}"
 }
+
+fn mood_name(mood: Option<v0.Mood>) -> str {
+    match mood {
+        .None => "none", .Some(v0.Mood.Asleep) => "asleep", .Some(v0.Mood.Awake) => "awake",
+        .Some(v0.Mood.Eating) => "eating",
+    }
+}
+
+fn others(view: v0.View) -> str { "beast=${mood_name(view.beast)} guard=${mood_name(view.guard)}" }
 
 fn frame(view: v0.View, memory: [v0.View]) -> str {
     let jars = view.jars_carried
     let text = "Room east=${view.east} north=${view.north}; exits ${sides(view.exits)}; salted ${sides(view.salted)}; doors ${sides(view.doors)}; webs ${sides(view.webs)}\n"
-    text.push("Here: ${ground(view)} ghosts asleep=${view.ghosts_asleep} awake=${view.ghosts_awake}\n")
-    text.push("Health=${view.health} carried=${view.relic_carried} salt carried=${view.salt_carried} metal carried=${view.metal_carried} jars carried oil=${jars.oil} water=${jars.water} fire=${jars.fire} lightning=${jars.lightning} turn=${view.turns} outcome=${view.outcome}\n")
+    text.push("Here: ${ground(view)} ghosts asleep=${view.ghosts_asleep} awake=${view.ghosts_awake} ${others(view)}\n")
+    text.push("Health=${view.health} carried=${view.relic_carried} salt carried=${view.salt_carried} metal carried=${view.metal_carried} jars carried oil=${jars.oil} water=${jars.water} fire=${jars.fire} lightning=${jars.lightning} meat carried=${view.meat_carried} potion carried=${view.potion_carried} lamp carried=${view.lamp_carried} turn=${view.turns} outcome=${view.outcome}\n")
     text.push("Visited rooms, as last seen:\n")
     for room in memory {
-        text.push("  east=${room.east} north=${room.north} exits ${sides(room.exits)} salted ${sides(room.salted)} doors ${sides(room.doors)} webs ${sides(room.webs)} ${ground(room)} ghosts=${room.ghosts_asleep + room.ghosts_awake}\n")
+        text.push("  east=${room.east} north=${room.north} exits ${sides(room.exits)} salted ${sides(room.salted)} doors ${sides(room.doors)} webs ${sides(room.webs)} ${ground(room)} ghosts=${room.ghosts_asleep + room.ghosts_awake} ${others(room)}\n")
     }
     text
 }
@@ -70,23 +79,33 @@ fn playback(s: Session) -> str {
     text
 }
 
-// "oil" or "use oil" breaks the jar here; "oil n" or "throw oil north" throws it.
-fn jar_command(command: str) -> Option<v0.Action> {
+// "oil" or "use oil" uses the jar here; "oil n" or "throw oil north" throws it. Meat,
+// the potion and the lamp work the same way.
+fn item_command(command: str) -> Option<v0.Action> {
     let words = command.split(" ")
     let first: u64 = if words[0] == "use" || words[0] == "throw" { 1 } else { 0 }
     let count = words.len() - first
     if count == 0 || count > 2 { return .None }
     if (words[0] == "use" && count != 1) || (words[0] == "throw" && count != 2) { return .None }
+    let side: Option<v0.Side> = .None
+    if count == 2 {
+        let way = words[first + 1].clone()
+        side = if way == "n" || way == "north" { .Some(v0.Side.North) } else if way == "e" || way == "east" { .Some(v0.Side.East) }
+            else if way == "s" || way == "south" { .Some(v0.Side.South) } else if way == "w" || way == "west" { .Some(v0.Side.West) }
+            else { return .None }
+    }
     let name = words[first].clone()
+    let thing: Option<v0.Thing> = if name == "meat" { .Some(v0.Thing.Meat) } else if name == "potion" { .Some(v0.Thing.Potion) }
+        else if name == "lamp" { .Some(v0.Thing.Lamp) } else { .None }
+    if thing is .Some(thing) {
+        if side is .Some(side) { return .Some(v0.Action.ThrowThing { thing, side }) }
+        return .Some(v0.Action.UseThing { thing })
+    }
     let jar = if name == "oil" { v0.Jar.Oil } else if name == "water" { v0.Jar.Water }
         else if name == "fire" { v0.Jar.Fire } else if name == "lightning" { v0.Jar.Lightning }
         else { return .None }
-    if count == 1 { return .Some(v0.Action.UseJar { jar }) }
-    let way = words[first + 1].clone()
-    let side = if way == "n" || way == "north" { v0.Side.North } else if way == "e" || way == "east" { v0.Side.East }
-        else if way == "s" || way == "south" { v0.Side.South } else if way == "w" || way == "west" { v0.Side.West }
-        else { return .None }
-    .Some(v0.Action.ThrowJar { jar, side })
+    if side is .Some(side) { return .Some(v0.Action.ThrowJar { jar, side }) }
+    .Some(v0.Action.UseJar { jar })
 }
 
 fn input(mut s: Session, line: str) -> str {
@@ -101,6 +120,7 @@ fn input(mut s: Session, line: str) -> str {
         else if command == "s" || command == "south" { .Some(v0.Action.South) }
         else if command == "w" || command == "west" { .Some(v0.Action.West) }
         else if command == "t" || command == "take" { .Some(v0.Action.Take) }
+        else if command == "read" { .Some(v0.Action.Read) }
         else if command == "wait" { .Some(v0.Action.Wait) }
         else if command == "a" || command == "attack" { .Some(v0.Action.Attack) }
         else if command == "un" || command == "use north" { .Some(v0.Action.SaltNorth) }
@@ -111,7 +131,7 @@ fn input(mut s: Session, line: str) -> str {
         else if command == "te" || command == "throw east" { .Some(v0.Action.ThrowEast) }
         else if command == "ts" || command == "throw south" { .Some(v0.Action.ThrowSouth) }
         else if command == "tw" || command == "throw west" { .Some(v0.Action.ThrowWest) }
-        else { jar_command(command) }
+        else { item_command(command) }
     let .Some(action) = action else { return "Invalid command. No turn used.\n" }
     s.actions.push(action)
     s.state = v0.step(s.state, action)
@@ -119,7 +139,7 @@ fn input(mut s: Session, line: str) -> str {
     current(s)
 }
 
-fn controls() -> str { "Commands: n/e/s/w, t (take), a (attack), un/ue/us/uw (use salt on a doorway), tn/te/ts/tw (throw metal), oil/water/fire/lightning (break that jar here; add n/e/s/w to throw it), wait, r (replay), q (quit)\n> " }
+fn controls() -> str { "Commands: n/e/s/w, t (take), a (attack), un/ue/us/uw (use salt on a doorway), tn/te/ts/tw (throw metal), oil/water/fire/lightning (break that jar here; add n/e/s/w to throw it), meat/potion/lamp (set down here, or drink the potion; add n/e/s/w to throw it), read, wait, r (replay), q (quit)\n> " }
 
 // Process complete lines, leaving a partial line for the next read. EOF accepts
 // an unterminated final command but never invents an empty command.
@@ -169,14 +189,14 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
 test "plain live input and replay expose only visited observations" {
     let s = start(0)
     let initial = current(s)
-    assert initial == "Room east=0 north=0; exits N=false E=false S=true W=false; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false; webs N=false E=false S=false W=false\nHere: relic=false salt=false metal=false jar=none floor=bare burning=false ghosts asleep=0 awake=0\nHealth=10 carried=false salt carried=0 metal carried=false jars carried oil=0 water=0 fire=0 lightning=0 turn=0 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false relic=false salt=false metal=false jar=none floor=bare burning=false ghosts=0\n"
+    assert initial == "Room east=0 north=0; exits N=false E=false S=true W=false; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false; webs N=false E=false S=false W=false\nHere: relic=false salt=false metal=false jar=none meat=false potion=false lamp=false floor=bare burning=false ghosts asleep=0 awake=0 beast=none guard=none\nHealth=10 carried=false salt carried=0 metal carried=false jars carried oil=0 water=0 fire=0 lightning=0 meat carried=false potion carried=false lamp carried=false turn=0 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false relic=false salt=false metal=false jar=none meat=false potion=false lamp=false floor=bare burning=false ghosts=0 beast=none guard=none\n"
     assert s.memory.len() == 1
     assert feed(mut s, "invalid\n", false) == "Invalid command. No turn used.\n${controls()}"
     assert v0.observe(s.state).turns == 0
     let live = initial.clone()
     let response = feed(mut s, "s\nwait\n", false)
-    let first = "Room east=0 north=-1; exits N=true E=false S=true W=true; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false; webs N=false E=false S=false W=false\nHere: relic=false salt=false metal=false jar=lightning floor=bare burning=false ghosts asleep=0 awake=0\nHealth=10 carried=false salt carried=0 metal carried=false jars carried oil=0 water=0 fire=0 lightning=0 turn=1 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false relic=false salt=false metal=false jar=none floor=bare burning=false ghosts=0\n  east=0 north=-1 exits N=true E=false S=true W=true salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false relic=false salt=false metal=false jar=lightning floor=bare burning=false ghosts=0\n"
-    let second = "Room east=0 north=-1; exits N=true E=false S=true W=true; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false; webs N=false E=false S=false W=false\nHere: relic=false salt=false metal=false jar=lightning floor=bare burning=false ghosts asleep=0 awake=0\nHealth=10 carried=false salt carried=0 metal carried=false jars carried oil=0 water=0 fire=0 lightning=0 turn=2 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false relic=false salt=false metal=false jar=none floor=bare burning=false ghosts=0\n  east=0 north=-1 exits N=true E=false S=true W=true salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false relic=false salt=false metal=false jar=lightning floor=bare burning=false ghosts=0\n"
+    let first = "Room east=0 north=-1; exits N=true E=false S=true W=true; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false; webs N=false E=false S=false W=false\nHere: relic=false salt=false metal=false jar=lightning meat=false potion=false lamp=false floor=bare burning=false ghosts asleep=0 awake=0 beast=none guard=none\nHealth=10 carried=false salt carried=0 metal carried=false jars carried oil=0 water=0 fire=0 lightning=0 meat carried=false potion carried=false lamp carried=false turn=1 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false relic=false salt=false metal=false jar=none meat=false potion=false lamp=false floor=bare burning=false ghosts=0 beast=none guard=none\n  east=0 north=-1 exits N=true E=false S=true W=true salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false relic=false salt=false metal=false jar=lightning meat=false potion=false lamp=false floor=bare burning=false ghosts=0 beast=none guard=none\n"
+    let second = "Room east=0 north=-1; exits N=true E=false S=true W=true; salted N=false E=false S=false W=false; doors N=false E=false S=false W=false; webs N=false E=false S=false W=false\nHere: relic=false salt=false metal=false jar=lightning meat=false potion=false lamp=false floor=bare burning=false ghosts asleep=0 awake=0 beast=none guard=none\nHealth=10 carried=false salt carried=0 metal carried=false jars carried oil=0 water=0 fire=0 lightning=0 meat carried=false potion carried=false lamp carried=false turn=2 outcome=Outcome.Playing\nVisited rooms, as last seen:\n  east=0 north=0 exits N=false E=false S=true W=false salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false relic=false salt=false metal=false jar=none meat=false potion=false lamp=false floor=bare burning=false ghosts=0 beast=none guard=none\n  east=0 north=-1 exits N=true E=false S=true W=true salted N=false E=false S=false W=false doors N=false E=false S=false W=false webs N=false E=false S=false W=false relic=false salt=false metal=false jar=lightning meat=false potion=false lamp=false floor=bare burning=false ghosts=0 beast=none guard=none\n"
     assert response == "${first}${controls()}${second}${controls()}"
     live.push(first)
     live.push(second)
@@ -213,17 +233,38 @@ test "plain jars burn and electrify rooms and are shown and replayed" {
         if command == "oil" { assert result.contains("floor=oil burning=false ghosts asleep") }
         if command == "fire" { assert result.contains("burning=true ghosts asleep") && result.contains("Health=8") }
         if command == "use water" { assert result.contains("floor=water burning=false ghosts asleep") }
-        if command == "lightning" { assert result.contains("Health=2") && result.contains("lightning=0 turn=14") }
+        if command == "lightning" { assert result.contains("Health=2") && result.contains("lightning=0 meat") && result.contains("turn=14") }
     }
     assert feed(mut s, "r\n", false) == "Replay:\n${live}End replay.\n${controls()}"
     let thrown: Option<v0.Action> = .Some(v0.Action.ThrowJar { jar: v0.Jar.Oil, side: v0.Side.West })
-    assert jar_command("oil w") == thrown && jar_command("throw oil west") == thrown
-    for bad in ["", "use", "throw oil", "use oil west", "oil up", "oil w w"] { assert jar_command(bad) == .None }
+    assert item_command("oil w") == thrown && item_command("throw oil west") == thrown
+    for bad in ["", "use", "throw oil", "use oil west", "oil up", "oil w w"] { assert item_command(bad) == .None }
+}
+
+test "plain meat potion lamp and read are shown and replayed" {
+    let s = start(128)
+    let live = current(s)
+    let commands = ["read", "e", "t", "t", "w", "w", "w", "a", "meat", "t", "s", "s", "w", "s", "s", "t", "t", "potion", "n", "n", "w", "a", "lamp"]
+    for i in 0..commands.len() {
+        let result = feed(mut s, "${commands[i]}\n", false)
+        live.push(current(s))
+        assert result == "${current(s)}${controls()}"
+        if i == 0 { assert result.contains("Room east=0 north=0;") && result.contains("Health=10") && result.contains("turn=1 ") }
+        if i == 7 { assert result.contains("beast=awake") && result.contains("Health=8") && result.contains("meat carried=true") }
+        if commands[i] == "meat" { assert result.contains("beast=eating") && result.contains("meat carried=false") }
+        if i == 16 { assert result.contains("potion carried=true") }
+        if commands[i] == "potion" { assert result.contains("Health=10") && result.contains("potion carried=false") }
+        if i == 21 { assert result.contains("lamp carried=true") }
+        if commands[i] == "lamp" { assert result.contains("lamp=true floor") && result.contains("lamp carried=false") }
+    }
+    assert feed(mut s, "r\n", false) == "Replay:\n${live}End replay.\n${controls()}"
+    let thrown: Option<v0.Action> = .Some(v0.Action.ThrowThing { thing: v0.Thing.Meat, side: v0.Side.West })
+    assert item_command("meat w") == thrown && item_command("throw meat west") == thrown
 }
 
 test "plain scripted win timeout and eof" {
-    // A game the script wins by salting a doorway against two ghosts.
-    let s = start(196)
+    // A game the script wins by salting a doorway against a ghost.
+    let s = start(36)
     let live = current(s)
     // The script chooses actions from views, exactly as a person could.
     let history = [v0.observe(s.state)].to_vec()
@@ -242,7 +283,7 @@ test "plain scripted win timeout and eof" {
         history.push(v0.observe(s.state))
     }
     assert v0.observe(s.state).outcome == v0.Outcome.Won
-    assert live.contains("awake=2") && live.contains("salted N=false E=false S=true W=false")
+    assert live.contains("awake=1") && live.contains("salted N=false E=false S=true W=false")
     assert feed(mut s, "replay\n", false) == "Replay:\n${live}End replay.\n${controls()}"
     let timeout = start(0)
     let timeout_live = current(timeout)

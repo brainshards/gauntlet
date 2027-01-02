@@ -1,12 +1,17 @@
 /// V0 of the game, first slice: fetch the relic from a ten-room grid and bring it
-/// home past ghosts that follow noise, with a little salt to stop them, metal to throw,
-/// and jars of oil, water, fire and lightning to break. No words yet. State and frames belong to the referee; a player
+/// home past ghosts, a beast and an armoured guard that follow noise, with a little salt,
+/// metal to throw, jars of oil, water, fire and lightning to break, meat, a healing potion
+/// and a lamp. No words yet. State and frames belong to the referee; a player
 /// receives only Views.
 namespace v0
 
 /// A jar breaks where it is used or lands, and is spent.
 @derive(Copy, Eq, Show)
 pub enum Jar { Oil, Water, Fire, Lightning }
+/// Single things that can be used here or thrown. Meat and the lamp are set down; the
+/// potion is drunk when used and breaks when thrown.
+@derive(Copy, Eq, Show)
+pub enum Thing { Meat, Potion, Lamp }
 @derive(Copy, Eq, Show)
 pub enum Side { North, East, South, West }
 
@@ -21,6 +26,11 @@ pub enum Action {
     UseJar { jar: Jar },
     /// Break a jar in the next room, or in this one if a wall or closed door stops it.
     ThrowJar { jar: Jar, side: Side },
+    UseThing { thing: Thing },
+    /// It lands where a thrown jar would.
+    ThrowThing { thing: Thing, side: Side },
+    /// Costs a turn and does nothing: V0 has no words.
+    Read,
 }
 @derive(Copy, Eq, Show)
 pub enum Outcome { Playing, Won, Lost }
@@ -43,18 +53,31 @@ priv struct Room {
     jar: Option<Jar>, floor: Floor, fire: u64,
 }
 
-// A ghost with no strength left is gone. `heard` is the room of the last noise it heard.
 @derive(Copy, Eq, Show)
-priv struct Ghost { room: u64, strength: u64, awake: bool, heard: Option<u64> }
+priv enum Kind { Ghost, Beast, Guard }
+
+// A monster with no strength left is gone. `heard` is the room of the last noise it
+// heard, and `eating` how many more turns a beast stops to eat.
+@derive(Copy, Eq, Show)
+priv struct Monster { kind: Kind, room: u64, strength: u64, awake: bool, heard: Option<u64>, eating: u64 }
+
+/// What a monster can be seen doing.
+@derive(Copy, Eq, Show)
+pub enum Mood { Asleep, Awake, Eating }
+
+@derive(Copy, Eq, Show)
+priv enum Spot { Lies { room: u64 }, Carried, Gone }
 
 @derive(Copy, Eq, Show)
 pub struct State {
     priv rooms: [Room; 10], priv entrance: u64, priv relic: u64,
-    priv ghosts: [Ghost; 2], priv room: u64, priv health: u64, priv turns: u64,
+    priv monsters: [Monster; 4], priv room: u64, priv health: u64, priv turns: u64,
     priv carried: bool, priv salt: u64,
     /// The room the metal lies in, or none while it is carried.
     priv metal: Option<u64>,
     priv jars: Jars,
+    // Where the meat, potion and lamp are, in the order of Thing.
+    priv things: [Spot; 3],
     priv outcome: Outcome,
 }
 
@@ -67,8 +90,10 @@ pub struct View {
     pub east: i64, pub north: i64, pub exits: Exits, pub salted: Exits, pub doors: Exits, pub webs: Exits,
     pub relic_here: bool, pub salt_here: bool, pub metal_here: bool, pub jar_here: Option<Jar>,
     pub floor: Floor, pub burning: bool,
-    pub ghosts_asleep: u64, pub ghosts_awake: u64,
+    pub meat_here: bool, pub potion_here: bool, pub lamp_here: bool,
+    pub ghosts_asleep: u64, pub ghosts_awake: u64, pub beast: Option<Mood>, pub guard: Option<Mood>,
     pub relic_carried: bool, pub salt_carried: u64, pub metal_carried: bool, pub jars_carried: Jars,
+    pub meat_carried: bool, pub potion_carried: bool, pub lamp_carried: bool,
     pub health: u64, pub turns: u64, pub outcome: Outcome,
 }
 
@@ -132,7 +157,8 @@ fn place(mut rng: Rng, mut taken: [bool; 10]) -> u64 {
 
 /// Grow ten joined rooms inside a five-by-five grid, then open about a quarter of
 /// the remaining walls between neighbours so that some dungeons have loops. Relic,
-/// salt, ghosts, metal, doors, web and jars are placed last, in that order.
+/// salt, ghosts, metal, doors, web, jars, beast, guard, meat, potion and lamp are placed
+/// last, in that order.
 pub fn start(seed: u64) -> State {
     let rng = Rng { state: seed }
     let closed = Exits { north: false, east: false, south: false, west: false }
@@ -174,8 +200,10 @@ pub fn start(seed: u64) -> State {
     let stocked = taken
     taken[relic] = true
     for _ in 0..4 { rooms[place(mut rng, mut taken)].salt = true }
-    let ghosts: [Ghost; 2] = [Ghost { room: 0, strength: 3, awake: false, heard: .None }; 2]
-    for i in 0..2 { ghosts[i].room = place(mut rng, mut haunted) }
+    let monsters: [Monster; 4] = [Monster { kind: Kind.Ghost, room: 0, strength: 3, awake: false, heard: .None, eating: 0 }; 4]
+    monsters[2].kind = Kind.Beast
+    monsters[3].kind = Kind.Guard
+    for i in 0..2 { monsters[i].room = place(mut rng, mut haunted) }
     let metal = place(mut rng, mut taken)
     let doorways = Vec.new<(u64, u64)>()
     for i in 0..10 {
@@ -197,43 +225,61 @@ pub fn start(seed: u64) -> State {
     for jar in [Jar.Oil, Jar.Oil, Jar.Water, Jar.Fire, Jar.Lightning] {
         rooms[place(mut rng, mut stocked)].jar = .Some(jar)
     }
-    State { rooms, entrance, relic, ghosts, room: entrance, health: 10, turns: 0,
+    for i in 2..4 { monsters[i].room = place(mut rng, mut haunted) }
+    let things: [Spot; 3] = [Spot.Gone; 3]
+    for i in 0..3 { things[i] = lies(place(mut rng, mut stocked)) }
+    State { rooms, entrance, relic, monsters, room: entrance, health: 10, turns: 0,
         carried: false, salt: 0, metal: .Some(metal),
-        jars: Jars { oil: 0, water: 0, fire: 0, lightning: 0 }, outcome: Outcome.Playing }
+        jars: Jars { oil: 0, water: 0, fire: 0, lightning: 0 }, things, outcome: Outcome.Playing }
 }
+
+fn lies(room: u64) -> Spot { Spot.Lies { room } }
+
+fn index(thing: Thing) -> u64 { match thing { Thing.Meat => 0, Thing.Potion => 1, Thing.Lamp => 2 } }
 
 pub fn observe(s: State) -> View {
     let here = s.rooms[s.room]
     let home = s.rooms[s.entrance]
     let asleep: u64 = 0
     let awake: u64 = 0
-    for ghost in s.ghosts {
-        if ghost.room == s.room && ghost.strength > 0 {
-            if ghost.awake { awake = awake + 1 } else { asleep = asleep + 1 }
+    let beast: Option<Mood> = .None
+    let guard: Option<Mood> = .None
+    for monster in s.monsters {
+        if monster.room == s.room && monster.strength > 0 {
+            let mood = if monster.eating > 0 { Mood.Eating } else if monster.awake { Mood.Awake } else { Mood.Asleep }
+            match monster.kind {
+                Kind.Ghost => { if monster.awake { awake = awake + 1 } else { asleep = asleep + 1 } },
+                Kind.Beast => { beast = .Some(mood) },
+                Kind.Guard => { guard = .Some(mood) },
+            }
         }
     }
+    let lying = lies(s.room)
     View { east: here.x - home.x, north: here.y - home.y, exits: here.exits, salted: here.salted, doors: here.doors, webs: here.webs,
         relic_here: s.room == s.relic && !s.carried, salt_here: here.salt, metal_here: s.metal == .Some(s.room),
         jar_here: here.jar, floor: here.floor, burning: here.fire > 0,
-        ghosts_asleep: asleep, ghosts_awake: awake,
+        meat_here: s.things[0] == lying, potion_here: s.things[1] == lying, lamp_here: s.things[2] == lying,
+        ghosts_asleep: asleep, ghosts_awake: awake, beast, guard,
         relic_carried: s.carried, salt_carried: s.salt, metal_carried: s.metal == .None, jars_carried: s.jars,
+        meat_carried: s.things[0] == Spot.Carried, potion_carried: s.things[1] == Spot.Carried,
+        lamp_carried: s.things[2] == Spot.Carried,
         health: s.health, turns: s.turns, outcome: s.outcome }
 }
 
 pub fn score(s: State) -> u64 { if s.outcome == Outcome.Won { 1 } else { 0 } }
 
-// A noise wakes ghosts in its own room and through each of its doorways, salted or
-// shut. Ghosts already awake hear it from anywhere.
+// A noise wakes monsters in its own room and through each of its doorways, salted or
+// shut. Monsters already awake hear it from anywhere.
 fn make_noise(mut s: State, room: u64) {
-    for i in 0..2 {
-        let at = s.ghosts[i].room
-        let hears = s.ghosts[i].awake || at == room
+    for i in 0..4 {
+        let at = s.monsters[i].room
+        let hears = s.monsters[i].awake || at == room
         for d in 0..4 {
             if has_exit(s.rooms[room].exits, d) && beyond(s.rooms, room, d) == at { hears = true }
         }
         if hears {
-            s.ghosts[i].awake = true
-            s.ghosts[i].heard = .Some(room)
+            s.monsters[i].awake = true
+            s.monsters[i].heard = .Some(room)
         }
     }
 }
@@ -259,14 +305,15 @@ fn walk(mut s: State, direction: u64) {
     else { s.room = beyond(s.rooms, s.room, direction) }
 }
 
-// Relic, salt, metal and jars share four slots, one each.
+// Everything carried shares four slots, one each.
 fn take(mut s: State) {
     let held = s.salt + (if s.carried { 1 } else { 0 }) + (if s.metal == .None { 1 } else { 0 })
         + s.jars.oil + s.jars.water + s.jars.fire + s.jars.lightning
+    for spot in s.things { if spot == Spot.Carried { held = held + 1 } }
     if held >= 4 { return }
     if s.room == s.relic && !s.carried {
         s.carried = true
-        for i in 0..2 { s.ghosts[i].awake = true }
+        for i in 0..4 { s.monsters[i].awake = true }
     } else if s.rooms[s.room].salt {
         s.rooms[s.room].salt = false
         s.salt = s.salt + 1
@@ -279,7 +326,18 @@ fn take(mut s: State) {
             Jar.Fire => { s.jars.fire = s.jars.fire + 1 },
             Jar.Lightning => { s.jars.lightning = s.jars.lightning + 1 },
         }
+    } else {
+        for i in 0..3 {
+            if s.things[i] == lies(s.room) {
+                s.things[i] = Spot.Carried
+                return
+            }
+        }
     }
+}
+
+fn direction_of(side: Side) -> u64 {
+    match side { Side.North => 0, Side.East => 1, Side.South => 2, Side.West => 3 }
 }
 
 // A thrown thing lands in the next room, or in this one when a wall or closed door
@@ -297,10 +355,11 @@ fn throw_metal(mut s: State, direction: u64) {
     make_noise(mut s, lands)
 }
 
+// A blade strikes the first monster here, a guard last of all and to no effect.
 fn attack(mut s: State) {
-    for i in 0..2 {
-        if s.ghosts[i].room == s.room && s.ghosts[i].strength > 0 {
-            s.ghosts[i].strength = s.ghosts[i].strength - 1
+    for i in 0..4 {
+        if s.monsters[i].room == s.room && s.monsters[i].strength > 0 {
+            if s.monsters[i].kind != Kind.Guard { s.monsters[i].strength = s.monsters[i].strength - 1 }
             make_noise(mut s, s.room)
             return
         }
@@ -309,10 +368,10 @@ fn attack(mut s: State) {
 
 fn less(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
 
-// Hurt everything in a room: each ghost loses `strength` and the adventurer twice that.
+// Hurt everything in a room: each monster loses `strength` and the adventurer twice that.
 fn harm(mut s: State, room: u64, strength: u64) {
-    for i in 0..2 {
-        if s.ghosts[i].room == room { s.ghosts[i].strength = less(s.ghosts[i].strength, strength) }
+    for i in 0..4 {
+        if s.monsters[i].room == room { s.monsters[i].strength = less(s.monsters[i].strength, strength) }
     }
     if s.room == room { s.health = less(s.health, strength * 2) }
 }
@@ -357,6 +416,45 @@ fn break_jar(mut s: State, jar: Jar, room: u64) {
     }
 }
 
+// Meat and the lamp are set down here; the potion is drunk.
+fn use_thing(mut s: State, thing: Thing) {
+    let i = index(thing)
+    if s.things[i] != Spot.Carried { return }
+    if thing == Thing.Potion {
+        s.things[i] = Spot.Gone
+        s.health = if s.health > 4 { 10 } else { s.health + 6 }
+    } else { s.things[i] = lies(s.room) }
+}
+
+// A potion that breaks doubles a fresh beast's strength and undoes a ghost. Guards and
+// the adventurer are untouched by it.
+fn throw_thing(mut s: State, thing: Thing, direction: u64) {
+    let i = index(thing)
+    if s.things[i] != Spot.Carried { return }
+    let lands = landing(s, direction)
+    if thing != Thing.Potion { s.things[i] = lies(lands); return }
+    s.things[i] = Spot.Gone
+    for j in 0..4 {
+        let monster = s.monsters[j]
+        if monster.room == lands && monster.strength > 0 {
+            if monster.kind == Kind.Beast { s.monsters[j].strength = monster.strength + 3 }
+            if monster.kind == Kind.Ghost { s.monsters[j].strength = less(monster.strength, 3) }
+        }
+    }
+}
+
+// An awake beast with meat in its room stops for three turns, counting this one.
+fn eat(mut s: State) {
+    for i in 0..4 {
+        let monster = s.monsters[i]
+        if monster.kind == Kind.Beast && monster.awake && monster.strength > 0 && monster.eating == 0
+            && s.things[0] == lies(monster.room) {
+            s.monsters[i].eating = 3
+            s.things[0] = Spot.Gone
+        }
+    }
+}
+
 // Every burning room hurts what is in it, burns down by a turn, and lights the oil one
 // doorway away. Rooms lit here first hurt and spread next turn.
 fn burn(mut s: State) {
@@ -389,29 +487,31 @@ fn lay_salt(mut s: State, direction: u64) {
     mark(mut s.rooms[other].salted, (direction + 2) % 4)
 }
 
-// The room a ghost reaches through a doorway, or 10 for a wall or a salted one.
-fn ghost_way(rooms: [Room; 10], from: u64, direction: u64) -> u64 {
+// The room a monster reaches through a doorway, or 10 if it cannot. Salt stops only
+// ghosts, and a closed door everything else.
+fn way(rooms: [Room; 10], kind: Kind, from: u64, direction: u64) -> u64 {
     let here = rooms[from]
-    if !has_exit(here.exits, direction) || has_exit(here.salted, direction) { return 10 }
+    let barred = if kind == Kind.Ghost { here.salted } else { here.doors }
+    if !has_exit(here.exits, direction) || has_exit(barred, direction) { return 10 }
     beyond(rooms, from, direction)
 }
 
-// The next room on a ghost's shortest unsalted route, or `from` when there is none or
+// The next room on a monster's shortest open route, or `from` when there is none or
 // it is already there.
-fn ghost_step(rooms: [Room; 10], from: u64, target: u64) -> u64 {
+fn monster_step(rooms: [Room; 10], kind: Kind, from: u64, target: u64) -> u64 {
     if from == target { return from }
     // Spread out from the target one room at a time until `from` is next to it.
     let near: [bool; 10] = [false; 10]
     near[target] = true
     for _ in 0..10 {
         for d in 0..4 {
-            let other = ghost_way(rooms, from, d)
+            let other = way(rooms, kind, from, d)
             if other < 10 && near[other] { return other }
         }
         let wider = near
         for i in 0..10 {
             for d in 0..4 {
-                let other = ghost_way(rooms, i, d)
+                let other = way(rooms, kind, i, d)
                 if other < 10 && near[other] { wider[i] = true }
             }
         }
@@ -420,9 +520,24 @@ fn ghost_step(rooms: [Room; 10], from: u64, target: u64) -> u64 {
     from
 }
 
-/// Every action costs a turn, even one with no effect. Awake ghosts that began the
-/// turn beside the adventurer strike, fires burn and spread, then each ghost left moves one room towards the last noise it
-/// heard, or stays if it has heard none.
+// Where a ghost goes when it sees the lamp, carried or not, in its own room or through a
+// doorway with no closed door. At a salted doorway it stays, still held by the light.
+fn light_step(s: State, from: u64) -> Option<u64> {
+    let lamp = match s.things[2] { Spot.Lies { room } => room, Spot.Carried => s.room, Spot.Gone => 10 }
+    if lamp == from { return .Some(from) }
+    let here = s.rooms[from]
+    for d in 0..4 {
+        if has_exit(here.exits, d) && !has_exit(here.doors, d) && beyond(s.rooms, from, d) == lamp {
+            return .Some(if has_exit(here.salted, d) { from } else { lamp })
+        }
+    }
+    .None
+}
+
+/// Every action costs a turn, even one with no effect. An awake beast beside meat starts
+/// to eat, other awake monsters that began the turn beside the adventurer strike, and
+/// fires burn and spread. Then each monster left and not eating moves one room: a ghost
+/// to a light it sees, or else any of them towards the last noise it heard.
 /// Reaching the entrance alive with the relic wins, on turn 300 too; otherwise turn
 /// 300 loses.
 pub fn step(s: State, action: Action) -> State {
@@ -447,23 +562,30 @@ pub fn step(s: State, action: Action) -> State {
         Action.ThrowWest => { throw_metal(mut next, 3) },
         Action.UseJar { jar } => { break_jar(mut next, jar, next.room) },
         Action.ThrowJar { jar, side } => {
-            let direction: u64 = match side { Side.North => 0, Side.East => 1, Side.South => 2, Side.West => 3 }
-            let lands = landing(next, direction)
+            let lands = landing(next, direction_of(side))
             break_jar(mut next, jar, lands)
         },
+        Action.UseThing { thing } => { use_thing(mut next, thing) },
+        Action.ThrowThing { thing, side } => { throw_thing(mut next, thing, direction_of(side)) },
+        Action.Read => {},
     }
-    for i in 0..2 {
-        // Strength before the action: a ghost defeated this turn still strikes.
-        if s.ghosts[i].room == s.room && s.ghosts[i].strength > 0 && next.ghosts[i].awake {
+    eat(mut next)
+    for i in 0..4 {
+        // Strength before the action: a monster defeated this turn still strikes.
+        if s.monsters[i].room == s.room && s.monsters[i].strength > 0 && next.monsters[i].awake
+            && next.monsters[i].eating == 0 {
             next.health = less(next.health, 2)
         }
     }
     burn(mut next)
-    for i in 0..2 {
-        let ghost = next.ghosts[i]
-        if ghost.awake && ghost.strength > 0 {
-            if ghost.heard is .Some(noise) {
-                next.ghosts[i].room = ghost_step(next.rooms, ghost.room, noise)
+    for i in 0..4 {
+        let monster = next.monsters[i]
+        if monster.eating > 0 { next.monsters[i].eating = monster.eating - 1 }
+        else if monster.awake && monster.strength > 0 {
+            let light: Option<u64> = if monster.kind == Kind.Ghost { light_step(next, monster.room) } else { .None }
+            if light is .Some(room) { next.monsters[i].room = room }
+            else if monster.heard is .Some(noise) {
+                next.monsters[i].room = monster_step(next.rooms, monster.kind, monster.room, noise)
             }
         }
     }
@@ -547,7 +669,7 @@ pub fn salt_aware(history: [View]) -> Action {
 }
 
 @derive(Copy, Eq, Show)
-priv enum Script { Ignore, Brute, SaltAware, Jars }
+priv enum Script { Ignore, Brute, SaltAware, Jars, Things }
 
 // The referee holds the state and hands the script nothing but views.
 fn play(seed: u64, script: Script) -> Vec<Frame> {
@@ -560,6 +682,7 @@ fn play(seed: u64, script: Script) -> Vec<Frame> {
             Script.Brute => brute(history),
             Script.SaltAware => salt_aware(history),
             Script.Jars => jar_script(history),
+            Script.Things => thing_script(history),
         }
         state = step(state, action)
         history.push(observe(state))
@@ -597,15 +720,25 @@ test "v0 dungeons are connected grids with two-way exits and differ between seed
         let salt: u64 = 0
         for room in s.rooms { if room.salt { salt = salt + 1 } }
         assert salt == 4 && !s.rooms[s.entrance].salt && !s.rooms[s.relic].salt
-        assert s.ghosts[0].room != s.ghosts[1].room
         let .Some(metal) = s.metal else { assert false; return }
         assert metal != s.entrance && metal != s.relic && !s.rooms[metal].salt
         let sides: u64 = 0
         let webs: u64 = 0
         let jars = Vec.new<Jar>()
-        for ghost in s.ghosts {
-            assert ghost.room != s.entrance && ghost.strength == 3 && !ghost.awake
+        let dens = Set.new<u64>()
+        for monster in s.monsters {
+            assert monster.room != s.entrance && monster.strength == 3 && !monster.awake
+            dens.insert(monster.room)
         }
+        assert dens.len() == 4 && s.monsters[2].kind == Kind.Beast && s.monsters[3].kind == Kind.Guard
+        // No two of the jars, meat, potion and lamp share a room.
+        let stocked = Set.new<u64>()
+        for spot in s.things {
+            let Spot.Lies { room } = spot else { assert false; return }
+            assert room != s.entrance && s.rooms[room].jar == .None
+            stocked.insert(room)
+        }
+        assert stocked.len() == 3
         let reached = Vec.filled<bool>(10, false)
         reached[s.entrance] = true
         for _ in 0..10 {
@@ -705,22 +838,22 @@ fn compare(first: u64) -> Comparison {
 // The figures in docs/design.md. They also catch any change to the dungeons.
 test "v0 paired scripts on seeds 0 to 999 and every game replays" {
     assert compare(0) == Comparison {
-        ignore: Tally { won: 882, lost: 118, timed_out: 0, health: 6118, turns: 13533 },
-        brute: Tally { won: 609, lost: 391, timed_out: 0, health: 4082, turns: 14369 },
-        salt: Tally { won: 661, lost: 201, timed_out: 138, health: 5260, turns: 52773 },
-        both_won: 512, only_salt_won: 149, only_brute_won: 97, neither_won: 242 }
+        ignore: Tally { won: 624, lost: 376, timed_out: 0, health: 3784, turns: 12263 },
+        brute: Tally { won: 377, lost: 623, timed_out: 0, health: 2596, turns: 11668 },
+        salt: Tally { won: 469, lost: 486, timed_out: 45, health: 3124, turns: 24569 },
+        both_won: 360, only_salt_won: 109, only_brute_won: 17, neither_won: 514 }
 }
 
 test "v0 paired scripts on seeds 1000 to 1999 and every game replays" {
     assert compare(1000) == Comparison {
-        ignore: Tally { won: 882, lost: 118, timed_out: 0, health: 6232, turns: 13640 },
-        brute: Tally { won: 584, lost: 416, timed_out: 0, health: 3978, turns: 14543 },
-        salt: Tally { won: 667, lost: 207, timed_out: 126, health: 5184, turns: 49404 },
-        both_won: 500, only_salt_won: 167, only_brute_won: 84, neither_won: 249 }
+        ignore: Tally { won: 645, lost: 355, timed_out: 0, health: 3854, turns: 12298 },
+        brute: Tally { won: 368, lost: 632, timed_out: 0, health: 2452, turns: 11706 },
+        salt: Tally { won: 465, lost: 482, timed_out: 53, health: 3072, turns: 26872 },
+        both_won: 354, only_salt_won: 111, only_brute_won: 14, neither_won: 521 }
 }
 
 // Entrance at the west end of a corridor, relic one room east of it, metal at the far
-// end. No salt, doors, webs or jars, and both ghosts already gone.
+// end. Nothing else lies there, and every monster is already gone.
 fn corridor() -> State {
     let s = start(0)
     let closed = Exits { north: false, east: false, south: false, west: false }
@@ -729,7 +862,8 @@ fn corridor() -> State {
             jar: .None, floor: Floor.Bare, fire: 0,
             exits: Exits { north: false, east: i < 9, south: false, west: i > 0 } }
     }
-    for i in 0..2 { s.ghosts[i] = Ghost { room: 9, strength: 0, awake: false, heard: .None } }
+    for i in 0..4 { s.monsters[i].strength = 0 }
+    for i in 0..3 { s.things[i] = Spot.Gone }
     s.metal = .Some(9)
     s.entrance = 0
     s.room = 0
@@ -787,8 +921,8 @@ test "v0 four slots bound relic and salt and using salt spends it" {
 
 test "v0 taking the relic wakes ghosts, which wait for a noise and cannot cross salt" {
     let s = corridor()
-    s.ghosts[0] = Ghost { room: 4, strength: 3, awake: false, heard: .None }
-    s.ghosts[1] = Ghost { room: 1, strength: 3, awake: false, heard: .None }
+    s.monsters[0] = Monster { kind: Kind.Ghost, room: 4, strength: 3, awake: false, heard: .None, eating: 0 }
+    s.monsters[1] = Monster { kind: Kind.Ghost, room: 1, strength: 3, awake: false, heard: .None, eating: 0 }
     s.salt = 1
     s = all(s, [Action.East, Action.Wait, Action.SaltEast])
     // Asleep, a ghost in the same room is seen but harmless, and none moves.
@@ -796,16 +930,16 @@ test "v0 taking the relic wakes ghosts, which wait for a noise and cannot cross 
     s = step(s, Action.Take)
     assert observe(s).ghosts_awake == 1 && observe(s).health == 8
     // Awake but having heard nothing, the far ghost stays and the near one does not follow.
-    assert s.ghosts[0].awake && s.ghosts[0].room == 4
+    assert s.monsters[0].awake && s.monsters[0].room == 4
     s.entrance = 9
     let away = all(s, [Action.West, Action.Wait])
-    assert observe(away).health == 6 && observe(away).ghosts_awake == 0 && away.ghosts[0].room == 4
+    assert observe(away).health == 6 && observe(away).ghosts_awake == 0 && away.monsters[0].room == 4
     // The fight calls the far ghost. The line leaves it no route; without it, it arrives.
     let open = s
     open.rooms[1].salted.east = false
     open.rooms[2].salted.west = false
     let fight = [Action.Attack, Action.Wait, Action.Wait]
-    assert all(s, fight).ghosts[0].room == 4
+    assert all(s, fight).monsters[0].room == 4
     assert observe(all(s, fight)).ghosts_awake == 1
     assert observe(all(open, fight)).ghosts_awake == 2
 }
@@ -814,10 +948,10 @@ test "v0 taking the relic wakes ghosts, which wait for a noise and cannot cross 
 fn woken(s: State, first: u64, second: u64, action: Action) -> (bool, bool) {
     let now = s
     now.room = 2
-    now.ghosts[0] = Ghost { room: first, strength: 3, awake: false, heard: .None }
-    now.ghosts[1] = Ghost { room: second, strength: 3, awake: false, heard: .None }
+    now.monsters[0] = Monster { kind: Kind.Ghost, room: first, strength: 3, awake: false, heard: .None, eating: 0 }
+    now.monsters[1] = Monster { kind: Kind.Ghost, room: second, strength: 3, awake: false, heard: .None, eating: 0 }
     now = step(now, action)
-    (now.ghosts[0].awake, now.ghosts[1].awake)
+    (now.monsters[0].awake, now.monsters[1].awake)
 }
 
 test "v0 doors, fights and thrown metal wake ghosts one doorway away and no further" {
@@ -868,26 +1002,26 @@ test "v0 awake ghosts go to the last noise, away from the adventurer too" {
     let s = corridor()
     s.room = 3
     s.metal = .None
-    s.ghosts[0] = Ghost { room: 8, strength: 3, awake: true, heard: .None }
-    s.ghosts[1] = Ghost { room: 3, strength: 3, awake: true, heard: .None }
+    s.monsters[0] = Monster { kind: Kind.Ghost, room: 8, strength: 3, awake: true, heard: .None, eating: 0 }
+    s.monsters[1] = Monster { kind: Kind.Ghost, room: 3, strength: 3, awake: true, heard: .None, eating: 0 }
     // Metal lands in room 4: the ghost here strikes, then leaves for it.
     s = step(s, Action.ThrowEast)
     assert observe(s).health == 8 && observe(s).ghosts_awake == 0
-    assert s.ghosts[1].room == 4 && s.ghosts[0].room == 7
+    assert s.monsters[1].room == 4 && s.monsters[0].room == 7
     // The far one keeps coming after the adventurer walks off, and both stop there.
     s = all(s, [Action.West, Action.West, Action.Wait, Action.Wait])
-    assert s.ghosts[0].room == 4 && s.ghosts[1].room == 4 && observe(s).health == 8
+    assert s.monsters[0].room == 4 && s.monsters[1].room == 4 && observe(s).health == 8
     // A newer noise replaces it, and a closed door does not stop a ghost.
     shut(mut s, 1)
     s = step(s, Action.East)
-    assert s.ghosts[0].room == 3
+    assert s.monsters[0].room == 3
     shut(mut s, 1)
     s = all(s, [Action.Wait, Action.Wait, Action.Wait])
-    assert s.ghosts[0].room == 1 && s.ghosts[1].room == 1
+    assert s.monsters[0].room == 1 && s.monsters[1].room == 1
     // One that slept through a noise has not heard it, even once awake.
-    s.ghosts[0] = Ghost { room: 8, strength: 3, awake: false, heard: .None }
+    s.monsters[0] = Monster { kind: Kind.Ghost, room: 8, strength: 3, awake: false, heard: .None, eating: 0 }
     s = all(s, [Action.Attack, Action.Take, Action.Wait])
-    assert s.ghosts[0].awake && s.ghosts[0].room == 8
+    assert s.monsters[0].awake && s.monsters[0].room == 8
 }
 
 // A corridor with the adventurer in room 2, carrying two jars of each kind, more than a
@@ -925,21 +1059,21 @@ test "v0 fire spreads across oil one room a turn and burns everything there" {
     let s = armed()
     for i in 4..6 { s.rooms[i].floor = Floor.Oil }
     s.rooms[7].floor = Floor.Oil
-    s.ghosts[0] = Ghost { room: 3, strength: 3, awake: false, heard: .None }
-    s.ghosts[1] = Ghost { room: 4, strength: 3, awake: false, heard: .None }
+    s.monsters[0] = Monster { kind: Kind.Ghost, room: 3, strength: 3, awake: false, heard: .None, eating: 0 }
+    s.monsters[1] = Monster { kind: Kind.Ghost, room: 4, strength: 3, awake: false, heard: .None, eating: 0 }
     s = all(s, [throw_east(Jar.Oil), throw_east(Jar.Fire)])
-    assert s.ghosts[0].strength == 2 && s.ghosts[1].strength == 3
+    assert s.monsters[0].strength == 2 && s.monsters[1].strength == 3
     assert s.rooms[4].fire > 0 && s.rooms[5].fire == 0
     s = step(s, Action.Wait)
-    assert s.ghosts[0].strength == 1 && s.ghosts[1].strength == 2 && s.rooms[5].fire > 0
+    assert s.monsters[0].strength == 1 && s.monsters[1].strength == 2 && s.rooms[5].fire > 0
     // Three turns burn a ghost away; the adventurer next door is not touched.
     s = step(s, Action.Wait)
-    assert s.ghosts[0].strength == 0 && s.ghosts[1].strength == 1 && s.rooms[3].fire == 0
+    assert s.monsters[0].strength == 0 && s.monsters[1].strength == 1 && s.rooms[3].fire == 0
     assert observe(s).health == 10
     s = all(s, [Action.Wait, Action.Wait, Action.Wait])
     // The oil is used up, and fire does not cross the bare room to the oil beyond it.
     for room in s.rooms { assert room.fire == 0 }
-    assert s.ghosts[1].strength == 0 && s.rooms[4].floor == Floor.Bare && s.rooms[7].floor == Floor.Oil
+    assert s.monsters[1].strength == 0 && s.rooms[4].floor == Floor.Bare && s.rooms[7].floor == Floor.Oil
 }
 
 test "v0 the adventurer burns too" {
@@ -963,7 +1097,7 @@ test "v0 fire burns doors and webs in silence and a web is torn in silence" {
     shut(mut s, 2)
     s.rooms[1].webs.east = true
     s.rooms[2].webs.west = true
-    s.ghosts[0] = Ghost { room: 3, strength: 3, awake: false, heard: .None }
+    s.monsters[0] = Monster { kind: Kind.Ghost, room: 3, strength: 3, awake: false, heard: .None, eating: 0 }
     let torn = step(s, Action.West)
     assert observe(torn).east == 2 && !observe(torn).webs.west && !torn.rooms[1].webs.east
     assert !woken(s, 1, 9, Action.West).0
@@ -971,7 +1105,7 @@ test "v0 fire burns doors and webs in silence and a web is torn in silence" {
     // The closed door stops the jar, which breaks here and burns both.
     let burnt = step(s, throw_east(Jar.Fire))
     assert !observe(burnt).doors.east && !observe(burnt).webs.west && observe(burnt).health == 8
-    assert !burnt.rooms[3].doors.west && !burnt.rooms[1].webs.east && !burnt.ghosts[0].awake
+    assert !burnt.rooms[3].doors.west && !burnt.rooms[1].webs.east && !burnt.monsters[0].awake
     // A web stops nothing thrown, and oil lit beyond a door catches once it has burnt.
     let west = Action.ThrowJar { jar: Jar.Water, side: Side.West }
     assert step(s, west).rooms[1].floor == Floor.Water
@@ -992,7 +1126,7 @@ test "v0 water puts out fire and keeps a room from burning" {
 
 test "v0 water carries lightning to everything in it" {
     let s = armed()
-    for i in 0..2 { s.ghosts[i] = Ghost { room: 2, strength: 3, awake: false, heard: .None } }
+    for i in 0..2 { s.monsters[i] = Monster { kind: Kind.Ghost, room: 2, strength: 3, awake: false, heard: .None, eating: 0 } }
     let dry = step(s, use_jar(Jar.Lightning))
     assert observe(dry).health == 10 && observe(dry).ghosts_asleep == 2 && dry.jars.lightning == 1
     let wet = all(s, [use_jar(Jar.Water), use_jar(Jar.Lightning)])
@@ -1001,7 +1135,7 @@ test "v0 water carries lightning to everything in it" {
     // From the next room only the ghosts are struck.
     s.room = 1
     let safe = all(s, [throw_east(Jar.Water), throw_east(Jar.Lightning)])
-    assert observe(safe).health == 10 && safe.ghosts[0].strength == 0 && safe.ghosts[1].strength == 0
+    assert observe(safe).health == 10 && safe.monsters[0].strength == 0 && safe.monsters[1].strength == 0
 }
 
 test "v0 games with doors broken and metal thrown replay exactly" {
@@ -1066,11 +1200,222 @@ test "v0 games with rooms burnt, doused and electrified replay exactly" {
     assert burnt > 0 && doused > 0 && struck > 0
 }
 
+fn beside(kind: Kind, room: u64) -> Monster {
+    Monster { kind, room, strength: 3, awake: true, heard: .None, eating: 0 }
+}
+
+fn put(thing: Thing) -> Action { Action.UseThing { thing } }
+fn toss(thing: Thing, side: Side) -> Action { Action.ThrowThing { thing, side } }
+
+// A corridor with the adventurer in room 2 carrying the meat, potion and lamp.
+fn laden() -> State {
+    let s = corridor()
+    s.room = 2
+    s.things = [Spot.Carried; 3]
+    s
+}
+
+test "v0 a beast stops three turns to eat meat and then follows the last noise" {
+    let s = laden()
+    s.monsters[2] = beside(Kind.Beast, 2)
+    assert observe(step(s, Action.Wait)).health == 8
+    let fed = step(s, put(Thing.Meat))
+    assert observe(fed).health == 10 && observe(fed).beast == .Some(Mood.Eating)
+    assert !observe(fed).meat_here && !observe(fed).meat_carried
+    // It can be struck meanwhile, and the noise does not hurry it.
+    fed = all(fed, [Action.Attack, Action.West])
+    assert observe(fed).health == 10 && fed.monsters[2].room == 2 && fed.monsters[2].strength == 2
+    fed.metal = .None
+    fed = all(fed, [Action.ThrowWest, Action.Wait])
+    assert fed.monsters[2].room == 0
+    // Meat in the next room stops one on its way; asleep, it does not eat.
+    let lured = s
+    lured.monsters[2].heard = .Some(6)
+    lured = step(lured, toss(Thing.Meat, Side.East))
+    assert observe(lured).health == 8 && lured.monsters[2].room == 3
+    lured = all(lured, [Action.Wait, Action.Wait, Action.Wait])
+    assert lured.monsters[2].room == 3 && step(lured, Action.Wait).monsters[2].room == 4
+    s.monsters[2].awake = false
+    assert observe(all(s, [put(Thing.Meat), Action.Wait])).meat_here
+    // Neither a ghost nor a guard stops for it.
+    s.monsters[2].strength = 0
+    s.monsters[0] = beside(Kind.Ghost, 2)
+    s.monsters[3] = beside(Kind.Guard, 2)
+    assert observe(step(s, put(Thing.Meat))).health == 6 && observe(step(s, put(Thing.Meat))).meat_here
+}
+
+test "v0 a guard shrugs off blades but not fire or lightning" {
+    let s = armed()
+    s.monsters[3] = Monster { kind: Kind.Guard, room: 2, strength: 3, awake: false, heard: .None, eating: 0 }
+    s.monsters[2] = Monster { kind: Kind.Beast, room: 3, strength: 3, awake: false, heard: .None, eating: 0 }
+    // The blow does nothing but make a noise, which wakes the guard and the beast next door.
+    let hit = step(s, Action.Attack)
+    assert hit.monsters[3].strength == 3 && observe(hit).guard == .Some(Mood.Awake) && observe(hit).health == 8
+    assert observe(hit).beast == .Some(Mood.Awake)
+    // Anything else in the room is struck before it.
+    assert step(hit, Action.Attack).monsters[2].strength == 2
+    s.room = 1
+    let burnt = all(s, [throw_east(Jar.Oil), throw_east(Jar.Fire)])
+    assert burnt.monsters[3].strength == 2
+    assert all(burnt, [Action.Wait, Action.Wait]).monsters[3].strength == 0
+    let struck = all(s, [throw_east(Jar.Water), throw_east(Jar.Lightning), Action.East])
+    assert observe(struck).guard == .None && observe(struck).health == 10
+}
+
+test "v0 salt stops ghosts alone and a closed door the beast and guard" {
+    let s = corridor()
+    s.room = 5
+    s.metal = .None
+    s.monsters[0] = beside(Kind.Ghost, 2)
+    s.monsters[2] = beside(Kind.Beast, 2)
+    s.monsters[3] = beside(Kind.Guard, 2)
+    let salted = s
+    salted.rooms[2].salted.east = true
+    salted.rooms[3].salted.west = true
+    salted = step(salted, Action.ThrowEast)
+    assert salted.monsters[0].room == 2 && salted.monsters[2].room == 3 && salted.monsters[3].room == 3
+    shut(mut s, 2)
+    s = step(s, Action.ThrowEast)
+    assert s.monsters[0].room == 3 && s.monsters[2].room == 2 && s.monsters[3].room == 2
+}
+
+test "v0 awake ghosts go to light before noise but not across salt" {
+    let s = laden()
+    for i in [0u64, 2, 3] { s.monsters[i].room = 3; s.monsters[i].strength = 3; s.monsters[i].awake = true }
+    for i in 0..4 { s.monsters[i].heard = .Some(6) }
+    // The carried lamp draws the ghost; the others follow the noise.
+    let lit = step(s, Action.Wait)
+    assert lit.monsters[0].room == 2 && lit.monsters[2].room == 4 && lit.monsters[3].room == 4
+    // Set down, it holds the ghost when the adventurer leaves, and when metal rings out.
+    lit.metal = .None
+    lit = all(lit, [put(Thing.Lamp), Action.West, Action.ThrowWest, Action.Wait])
+    assert lit.monsters[0].room == 2 && observe(lit).health == 6
+    // Thrown, it draws the ghost off, in silence.
+    let away = s
+    away.monsters[0].room = 2
+    away.monsters[0].heard = .None
+    away.monsters[1] = Monster { kind: Kind.Ghost, room: 1, strength: 3, awake: false, heard: .None, eating: 0 }
+    away = step(away, toss(Thing.Lamp, Side.West))
+    assert away.monsters[0].room == 1 && !away.monsters[1].awake
+    // A salted doorway holds it on its own side. With the light gone it follows noise again.
+    let held = s
+    held.rooms[2].salted.east = true
+    held.rooms[3].salted.west = true
+    held = step(held, Action.Wait)
+    assert held.monsters[0].room == 3
+    held = step(held, Action.West)
+    assert held.monsters[0].room == 4
+    // Nor does light pass a closed door or reach two rooms.
+    shut(mut s, 2)
+    assert step(s, Action.Wait).monsters[0].room == 4
+    s.monsters[0].room = 4
+    s.monsters[0].heard = .None
+    assert step(s, Action.Wait).monsters[0].room == 4
+}
+
+test "v0 a potion heals the adventurer, strengthens beasts and harms ghosts" {
+    let s = laden()
+    s.health = 3
+    let drunk = step(s, put(Thing.Potion))
+    assert observe(drunk).health == 9 && !observe(drunk).potion_carried
+    assert observe(step(drunk, put(Thing.Potion))).health == 9
+    s.health = 7
+    assert observe(step(s, put(Thing.Potion))).health == 10
+    for i in 0..4 { s.monsters[i].room = 3; s.monsters[i].strength = 3 }
+    // Drinking touches only the drinker. Thrown, it crosses salt and wakes nothing.
+    s.rooms[2].salted.east = true
+    s.rooms[3].salted.west = true
+    let broken = step(s, toss(Thing.Potion, Side.East))
+    assert broken.monsters[0].strength == 0 && broken.monsters[1].strength == 0
+    assert broken.monsters[2].strength == 6 && broken.monsters[3].strength == 3
+    assert !broken.monsters[2].awake && observe(broken).health == 7 && !observe(broken).potion_carried
+    // The beast now takes six blows. Against a wall the potion breaks here.
+    for i in 0..4 { s.monsters[i].room = 2 }
+    let here = step(s, toss(Thing.Potion, Side.North))
+    assert observe(here).ghosts_asleep == 0 && here.monsters[2].strength == 6 && observe(here).health == 7
+    here.health = 100
+    for _ in 0..5 { here = step(here, Action.Attack) }
+    assert observe(here).beast == .Some(Mood.Awake)
+    assert observe(step(here, Action.Attack)).beast == .None
+}
+
+test "v0 meat, potion and lamp fill slots, and reading only costs a turn" {
+    let s = corridor()
+    s.room = 2
+    s.salt = 1
+    s.things = [lies(2); 3]
+    s = all(s, [Action.Take, Action.Take, Action.Take])
+    assert observe(s).meat_carried && observe(s).potion_carried && observe(s).lamp_carried
+    s.rooms[2].jar = .Some(Jar.Oil)
+    assert observe(step(s, Action.Take)).jar_here == .Some(Jar.Oil)
+    s = all(s, [put(Thing.Lamp), toss(Thing.Meat, Side.East)])
+    assert observe(s).lamp_here && !observe(s).lamp_carried && observe(step(s, Action.East)).meat_here
+    // What is not carried can be neither used nor thrown.
+    assert observe(all(s, [put(Thing.Meat), toss(Thing.Lamp, Side.East)])).lamp_here
+    s.monsters[0] = Monster { kind: Kind.Ghost, room: 2, strength: 3, awake: false, heard: .None, eating: 0 }
+    let waited = s
+    waited.turns = waited.turns + 1
+    assert step(s, Action.Read) == waited
+}
+
+// Explore for meat, potion and lamp instead of salt, and use each when a monster calls for it.
+fn thing_script(history: [View]) -> Action {
+    let here = history[history.len() - 1]
+    if here.turns == 0 { return Action.Read }
+    if here.beast == .Some(Mood.Awake) && here.meat_carried { return put(Thing.Meat) }
+    if here.ghosts_awake > 0 && here.lamp_carried { return put(Thing.Lamp) }
+    if here.potion_carried {
+        if here.health <= 6 { return put(Thing.Potion) }
+        if here.ghosts_asleep > 0 || here.beast != .None {
+            for d in 0..4 {
+                if !has_exit(here.exits, d) || has_exit(here.doors, d) {
+                    return toss(Thing.Potion, [Side.North, Side.East, Side.South, Side.West][d])
+                }
+            }
+        }
+    }
+    if here.guard == .Some(Mood.Asleep) || here.beast == .Some(Mood.Asleep) { return Action.Attack }
+    if here.meat_here || here.potion_here || (here.lamp_here && here.ghosts_awake == 0 && !here.relic_carried) { return Action.Take }
+    let saltless = history.to_vec()
+    saltless[history.len() - 1].salt_here = false
+    explore(saltless)
+}
+
+test "v0 games with beasts fed, guards struck, ghosts lit and potions used replay exactly" {
+    let fed: u64 = 0
+    let shrugged: u64 = 0
+    let lit: u64 = 0
+    let healed: u64 = 0
+    let strengthened: u64 = 0
+    let undone: u64 = 0
+    for seed in 0..200 {
+        let frames = play(seed, Script.Things)
+        let actions = Vec.new<Action>()
+        for frame in frames { actions.push(frame.action) }
+        let again = run(seed, actions)
+        assert again.len() == frames.len()
+        for i in 0..frames.len() { assert frames[i] == again[i] }
+        for i in 1..frames.len() {
+            let before = frames[i - 1]
+            let after = frames[i]
+            if after.view.beast == .Some(Mood.Eating) { fed = fed + 1 }
+            if after.action == Action.Attack && before.view.beast == .None && before.view.guard != .None
+                && before.view.ghosts_asleep + before.view.ghosts_awake == 0 && after.view.guard != .None { shrugged = shrugged + 1 }
+            if after.action == put(Thing.Lamp) && after.view.ghosts_awake > 0 { lit = lit + 1 }
+            if after.view.health > before.view.health { healed = healed + 1 }
+            if after.state.monsters[2].strength > before.state.monsters[2].strength { strengthened = strengthened + 1 }
+            if before.view.potion_carried && !after.view.potion_carried
+                && before.view.ghosts_asleep > after.view.ghosts_asleep + after.view.ghosts_awake { undone = undone + 1 }
+        }
+    }
+    assert fed > 0 && shrugged > 0 && lit > 0 && healed > 0 && strengthened > 0 && undone > 0
+}
+
 test "v0 a fight costs six health and a second kills" {
     let s = corridor()
-    for i in 0..2 { s.ghosts[i] = Ghost { room: 1, strength: 3, awake: false, heard: .None } }
+    for i in 0..2 { s.monsters[i] = Monster { kind: Kind.Ghost, room: 1, strength: 3, awake: false, heard: .None, eating: 0 } }
     // Two rooms off, it sleeps through the first fight.
-    s.ghosts[1].room = 3
+    s.monsters[1].room = 3
     s = all(s, [Action.East, Action.Attack])
     assert observe(s).ghosts_awake == 1 && observe(s).health == 8
     s = all(s, [Action.Attack, Action.Attack])
@@ -1090,12 +1435,15 @@ test "v0 views hide the relic and rooms not yet seen" {
     b.relic = 7
     b.rooms[5].exits.east = false
     b.rooms[1].salt = true
-    b.ghosts[0] = Ghost { room: 1, strength: 2, awake: true, heard: .Some(5) }
+    b.monsters[0] = Monster { kind: Kind.Ghost, room: 1, strength: 2, awake: true, heard: .Some(5), eating: 0 }
     b.metal = .Some(3)
     b.rooms[1].jar = .Some(Jar.Fire)
     b.rooms[1].floor = Floor.Oil
     b.rooms[2].fire = 2
     b.rooms[3].webs.east = true
+    b.things = [lies(1), lies(2), lies(3)]
+    b.monsters[2] = Monster { kind: Kind.Beast, room: 1, strength: 6, awake: true, heard: .None, eating: 2 }
+    b.monsters[3] = Monster { kind: Kind.Guard, room: 2, strength: 1, awake: true, heard: .Some(3), eating: 0 }
     shut(mut b, 4)
     assert a != b
     assert observe(a) == observe(b)
@@ -1104,9 +1452,11 @@ test "v0 views hide the relic and rooms not yet seen" {
         salted: Exits { north: false, east: false, south: false, west: false },
         doors: Exits { north: false, east: false, south: false, west: false },
         webs: Exits { north: false, east: false, south: false, west: false },
-        relic_here: false, salt_here: false, metal_here: false, jar_here: .None, floor: Floor.Bare, burning: false, ghosts_asleep: 0, ghosts_awake: 0,
+        relic_here: false, salt_here: false, metal_here: false, jar_here: .None, floor: Floor.Bare, burning: false, meat_here: false, potion_here: false, lamp_here: false,
+        ghosts_asleep: 0, ghosts_awake: 0, beast: .None, guard: .None,
         relic_carried: false, salt_carried: 0, metal_carried: false,
-        jars_carried: Jars { oil: 0, water: 0, fire: 0, lightning: 0 }, health: 10, turns: 0, outcome: Outcome.Playing }
+        jars_carried: Jars { oil: 0, water: 0, fire: 0, lightning: 0 },
+        meat_carried: false, potion_carried: false, lamp_carried: false, health: 10, turns: 0, outcome: Outcome.Playing }
     assert observe(step(a, Action.East)).relic_here
     assert !observe(step(b, Action.East)).relic_here
 }
