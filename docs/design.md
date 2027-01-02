@@ -1,6 +1,6 @@
 # The first dungeon: design draft
 
-Status: agreed as the starting design. A disposable one-room experiment exists; the game described below is not built yet. Every number is a starting guess, to be tuned in V0.
+Status: agreed as the starting design. Disposable experiments exist, and so does a [first slice of V0](#v0-first-slice-fetch-the-relic) without hazards; the rest of the game described below is not built yet. Every number is a starting guess, to be tuned in V0.
 
 ## Disposable room preflight
 
@@ -63,6 +63,37 @@ For a contrast, seed 0 has a ghost on the chosen arm and in the relic room. Brut
 ### Steady-state tracing costs
 
 The [multi-room tracing measurement](journey-tracing-measurement.md) reports warmed, alternating trace-off/on batch timings and separate executable peak RSS. It is a disposable experiment and does not change the pass marks below.
+
+## V0 first slice: fetch the relic
+
+The `v0` package starts step 1 of the order of work. It is separate from the disposable experiments above and replaces none of their results. It has the ten-room grid, the relic and the way home; it has no monsters, items, other world rules, words, brute-force or expert script, or plain view yet.
+
+**The dungeon.** The starting number alone decides it. Ten rooms grow one at a time inside a five-by-five grid, each joined to a room already there, so every room can be reached. Each remaining wall between neighbouring rooms then opens with a one-in-four chance, which gives some dungeons loops. Every exit works both ways. The entrance and the relic are in two different rooms, chosen at random.
+
+**Turns.** The actions are north, east, south, west, take and wait. Each costs one turn, including a move into a wall and a take with nothing there, which change nothing else. Take picks up the relic in its room. Stepping into the entrance alive with the relic wins at once; there is no exit action, and being at the entrance without the relic ends nothing. A game not won by the end of turn 300 is lost; a win on turn 300 counts. Health starts at 10 and nothing lowers it yet. After a win or a loss, actions change nothing. The score is 1 for a win and 0 otherwise.
+
+**What a player sees.** The current room only: its exits, whether the relic is there, and its place counted in rooms east and north of the entrance, plus whether the relic is carried, health, turns and the outcome. The place lets a player recognise a room it has visited, and it could be worked out from the player's own moves. The starting number, the relic's room, the other rooms and the position inside the five-by-five grid are not shown.
+
+**The exploring script.** Its only input is the list of views so far. It takes the relic when it sees it. Otherwise it enters the first unvisited room in the order north, east, south, west, and when there is none goes back the way it first entered the room. With the relic it goes back that way to the entrance, which is not always the shortest way.
+
+Run from the workspace root with Blood 0.0.30:
+
+```sh
+blood test v0/lib.blood -k "v0 "
+```
+
+The tests check these figures for seeds **0–999**, inclusive:
+
+| Measure | Result |
+|---|---:|
+| Distinct layouts | 1,000 of 1,000 |
+| Relic brought home by the exploring script | 1,000 of 1,000 |
+| Mean turns | 10.808 |
+| Most turns | 19 |
+
+Two layouts count as the same when their rooms, exits and relic match as seen from the entrance, wherever they sit in the grid. Replaying each game's starting number and actions gives the same state, view and score after every turn.
+
+This shows that a player can find its way home from views alone. It is not a testbed pass mark: with no hazards, nothing here separates careful play from brute force.
 
 ## What we want to find out
 

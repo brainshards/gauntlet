@@ -1,0 +1,332 @@
+/// V0 of the game, first slice: fetch the relic from a ten-room grid and bring it
+/// home. No hazards or words yet. State and frames belong to the referee; a player
+/// receives only Views.
+namespace v0
+
+@derive(Copy, Eq, Show)
+pub enum Action { North, East, South, West, Take, Wait }
+@derive(Copy, Eq, Show)
+pub enum Outcome { Playing, Won, Lost }
+
+@derive(Copy, Eq, Show)
+pub struct Exits { pub north: bool, pub east: bool, pub south: bool, pub west: bool }
+
+@derive(Copy, Eq, Show)
+priv struct Room { x: i64, y: i64, exits: Exits }
+
+@derive(Copy, Eq, Show)
+pub struct State {
+    priv rooms: [Room; 10], priv entrance: u64, priv relic: u64,
+    priv room: u64, priv health: u64, priv turns: u64,
+    priv carried: bool, priv outcome: Outcome,
+}
+
+/// What a player sees. `east` and `north` count rooms from the entrance, which a
+/// player could work out from its own moves; they name a room without saying
+/// anything about the rooms not yet seen.
+@derive(Copy, Eq, Show)
+pub struct View {
+    pub east: i64, pub north: i64, pub exits: Exits, pub relic_here: bool,
+    pub relic_carried: bool, pub health: u64, pub turns: u64, pub outcome: Outcome,
+}
+
+@derive(Copy, Eq, Show)
+pub struct Frame { pub action: Action, pub state: State, pub view: View, pub score: u64 }
+
+// SplitMix64, written out so that a toolchain change cannot change the dungeons.
+@derive(Copy)
+priv struct Rng { state: u64 }
+
+@overflow(wrap)
+fn draw(mut rng: Rng, below: u64) -> u64 {
+    rng.state = rng.state + 0x9E3779B97F4A7C15
+    let z = rng.state
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+    (z ^ (z >> 31)) % below
+}
+
+// Directions are 0 north, 1 east, 2 south, 3 west.
+fn dx(direction: u64) -> i64 { if direction == 1 { 1 } else if direction == 3 { -1 } else { 0 } }
+fn dy(direction: u64) -> i64 { if direction == 0 { 1 } else if direction == 2 { -1 } else { 0 } }
+
+fn has_exit(e: Exits, direction: u64) -> bool {
+    if direction == 0 { e.north } else if direction == 1 { e.east }
+    else if direction == 2 { e.south } else { e.west }
+}
+
+// The first `count` rooms are built; the result is `count` when the cell is empty.
+fn room_at(rooms: [Room; 10], count: u64, x: i64, y: i64) -> u64 {
+    for i in 0..count { if rooms[i].x == x && rooms[i].y == y { return i } }
+    count
+}
+
+fn open_exit(mut room: Room, direction: u64) {
+    if direction == 0 { room.exits.north = true }
+    else if direction == 1 { room.exits.east = true }
+    else if direction == 2 { room.exits.south = true }
+    else { room.exits.west = true }
+}
+
+fn connect(mut rooms: [Room; 10], a: u64, b: u64, direction: u64) {
+    open_exit(mut rooms[a], direction)
+    open_exit(mut rooms[b], (direction + 2) % 4)
+}
+
+/// Grow ten joined rooms inside a five-by-five grid, then open about a quarter of
+/// the remaining walls between neighbours so that some dungeons have loops.
+pub fn start(seed: u64) -> State {
+    let rng = Rng { state: seed }
+    let closed = Exits { north: false, east: false, south: false, west: false }
+    let rooms: [Room; 10] = [Room { x: 0, y: 0, exits: closed }; 10]
+    rooms[0].x = draw(mut rng, 5).to_i64()
+    rooms[0].y = draw(mut rng, 5).to_i64()
+    for count in 1..10 {
+        // Every (room, direction) that leads to an empty cell of the grid.
+        let sites = Vec.new<(u64, u64)>()
+        for i in 0..count {
+            for d in 0..4 {
+                let x = rooms[i].x + dx(d)
+                let y = rooms[i].y + dy(d)
+                if x >= 0 && x < 5 && y >= 0 && y < 5 && room_at(rooms, count, x, y) == count {
+                    sites.push((i, d))
+                }
+            }
+        }
+        let site = sites[draw(mut rng, sites.len())]
+        rooms[count].x = rooms[site.0].x + dx(site.1)
+        rooms[count].y = rooms[site.0].y + dy(site.1)
+        connect(mut rooms, site.0, count, site.1)
+    }
+    for i in 0..10 {
+        // North and east alone visit each neighbouring pair once.
+        for d in 0..2 {
+            let other = room_at(rooms, 10, rooms[i].x + dx(d), rooms[i].y + dy(d))
+            if other < 10 && !has_exit(rooms[i].exits, d) && draw(mut rng, 4) == 0 {
+                connect(mut rooms, i, other, d)
+            }
+        }
+    }
+    let entrance = draw(mut rng, 10)
+    let relic = (entrance + 1 + draw(mut rng, 9)) % 10
+    State { rooms, entrance, relic, room: entrance, health: 10, turns: 0,
+        carried: false, outcome: Outcome.Playing }
+}
+
+pub fn observe(s: State) -> View {
+    let here = s.rooms[s.room]
+    let home = s.rooms[s.entrance]
+    View { east: here.x - home.x, north: here.y - home.y, exits: here.exits,
+        relic_here: s.room == s.relic && !s.carried, relic_carried: s.carried,
+        health: s.health, turns: s.turns, outcome: s.outcome }
+}
+
+pub fn score(s: State) -> u64 { if s.outcome == Outcome.Won { 1 } else { 0 } }
+
+fn walk(s: State, direction: u64) -> u64 {
+    let here = s.rooms[s.room]
+    if !has_exit(here.exits, direction) { return s.room }
+    room_at(s.rooms, 10, here.x + dx(direction), here.y + dy(direction))
+}
+
+/// Every action costs a turn, even one with no effect. Reaching the entrance alive
+/// with the relic wins, on turn 300 too; otherwise turn 300 loses.
+pub fn step(s: State, action: Action) -> State {
+    if s.outcome != Outcome.Playing { return s }
+    let next = s
+    next.turns = next.turns + 1
+    match action {
+        Action.North => { next.room = walk(s, 0) },
+        Action.East => { next.room = walk(s, 1) },
+        Action.South => { next.room = walk(s, 2) },
+        Action.West => { next.room = walk(s, 3) },
+        Action.Take => { if s.room == s.relic { next.carried = true } },
+        Action.Wait => {},
+    }
+    if next.health == 0 { next.outcome = Outcome.Lost }
+    else if next.carried && next.room == next.entrance { next.outcome = Outcome.Won }
+    else if next.turns >= 300 { next.outcome = Outcome.Lost }
+    next
+}
+
+/// Capture post-action frames; these are private diagnostics, not observations.
+pub fn run(seed: u64, actions: [Action]) -> Vec<Frame> {
+    let frames = Vec.new<Frame>()
+    let state = start(seed)
+    for action in actions {
+        state = step(state, action)
+        frames.push(Frame { action, state, view: observe(state), score: score(state) })
+    }
+    frames
+}
+
+fn toward(direction: u64) -> Action {
+    if direction == 0 { Action.North } else if direction == 1 { Action.East }
+    else if direction == 2 { Action.South } else { Action.West }
+}
+
+// The index of the first view of a room, or the history's length if never visited.
+fn first_seen(history: [View], east: i64, north: i64) -> u64 {
+    for i in 0..history.len() {
+        if history[i].east == east && history[i].north == north { return i }
+    }
+    history.len()
+}
+
+/// The exploring script. `history` is every view so far, oldest first, and is all it
+/// knows. It enters unvisited rooms depth first and otherwise goes back the way it
+/// first came in, which also leads home once it carries the relic.
+pub fn explore(history: [View]) -> Action {
+    let here = history[history.len() - 1]
+    if here.relic_here { return Action.Take }
+    if !here.relic_carried {
+        for d in 0..4 {
+            if has_exit(here.exits, d)
+                && first_seen(history, here.east + dx(d), here.north + dy(d)) == history.len() {
+                return toward(d)
+            }
+        }
+    }
+    let entered = first_seen(history, here.east, here.north)
+    if entered == 0 { return Action.Wait }
+    let back = history[entered - 1]
+    for d in 0..4 {
+        if here.east + dx(d) == back.east && here.north + dy(d) == back.north { return toward(d) }
+    }
+    Action.Wait
+}
+
+// The referee holds the state and hands the script nothing but views.
+fn play(seed: u64) -> Vec<Frame> {
+    let state = start(seed)
+    let history = [observe(state)].to_vec()
+    let frames = Vec.new<Frame>()
+    while state.outcome == Outcome.Playing {
+        let action = explore(history)
+        state = step(state, action)
+        history.push(observe(state))
+        frames.push(Frame { action, state, view: observe(state), score: score(state) })
+    }
+    frames
+}
+
+// A dungeon as a player could map it: each room's place relative to the entrance,
+// its exits and the relic. Room numbering and position in the grid do not count.
+fn map_of(s: State) -> str {
+    let map = ""
+    let home = s.rooms[s.entrance]
+    for y in 0..9 {
+        for x in 0..9 {
+            let i = room_at(s.rooms, 10, home.x + x.to_i64() - 4, home.y + y.to_i64() - 4)
+            if i == 10 { map.push(".") }
+            else {
+                for d in 0..4 { map.push(if has_exit(s.rooms[i].exits, d) { "1" } else { "0" }) }
+                map.push(if i == s.relic { "R" } else { "r" })
+            }
+        }
+    }
+    map
+}
+
+test "v0 dungeons are connected grids with two-way exits and differ between seeds" {
+    let maps = Set.new<str>()
+    for seed in 0..1000 {
+        let s = start(seed)
+        assert s.entrance != s.relic
+        let reached = Vec.filled<bool>(10, false)
+        reached[s.entrance] = true
+        for _ in 0..10 {
+            for i in 0..10 {
+                let room = s.rooms[i]
+                assert room.x >= 0 && room.x < 5 && room.y >= 0 && room.y < 5
+                assert room_at(s.rooms, 10, room.x, room.y) == i
+                for d in 0..4 {
+                    if has_exit(room.exits, d) {
+                        let other = room_at(s.rooms, 10, room.x + dx(d), room.y + dy(d))
+                        assert other < 10
+                        assert has_exit(s.rooms[other].exits, (d + 2) % 4)
+                        if reached[i] { reached[other] = true }
+                    }
+                }
+            }
+        }
+        for i in 0..10 { assert reached[i] }
+        maps.insert(map_of(s))
+    }
+    assert maps.len() == 1000
+}
+
+test "v0 explorer retrieves the relic on seeds 0 to 999 and every game replays" {
+    let wins: u64 = 0
+    let turns: u64 = 0
+    let longest: u64 = 0
+    for seed in 0..1000 {
+        let frames = play(seed)
+        let actions = Vec.new<Action>()
+        for frame in frames { actions.push(frame.action) }
+        let replay = run(seed, actions)
+        assert replay.len() == frames.len()
+        for i in 0..frames.len() { assert replay[i] == frames[i] }
+        let last = frames[frames.len() - 1]
+        wins = wins + last.score
+        turns = turns + last.view.turns
+        longest = std.num.max(longest, last.view.turns)
+    }
+    // The figures in docs/design.md. They also catch any change to the dungeons.
+    assert wins == 1000
+    assert turns == 10808
+    assert longest == 19
+}
+
+// Entrance at the west end of a corridor, relic one room east of it.
+fn corridor() -> State {
+    let s = start(0)
+    for i in 0..10 {
+        s.rooms[i] = Room { x: i.to_i64(), y: 0,
+            exits: Exits { north: false, east: i < 9, south: false, west: i > 0 } }
+    }
+    s.entrance = 0
+    s.room = 0
+    s.relic = 1
+    s
+}
+
+test "v0 views hide the relic and rooms not yet seen" {
+    let a = corridor()
+    let b = a
+    b.relic = 7
+    b.rooms[5].exits.east = false
+    assert a != b
+    assert observe(a) == observe(b)
+    assert observe(a) == View { east: 0, north: 0,
+        exits: Exits { north: false, east: true, south: false, west: false },
+        relic_here: false, relic_carried: false, health: 10, turns: 0, outcome: Outcome.Playing }
+    assert observe(step(a, Action.East)).relic_here
+    assert !observe(step(b, Action.East)).relic_here
+}
+
+test "v0 blocked moves, winning, timeout and terminal states" {
+    let s = corridor()
+    for action in [Action.North, Action.South, Action.West, Action.Take, Action.Wait] {
+        s = step(s, action)
+        assert observe(s).east == 0 && observe(s).north == 0 && !observe(s).relic_carried
+    }
+    assert observe(s).turns == 5 && observe(s).outcome == Outcome.Playing
+    s = step(step(s, Action.East), Action.Take)
+    assert observe(s).relic_carried && !observe(s).relic_here && score(s) == 0
+    let won = step(s, Action.West)
+    assert observe(won).outcome == Outcome.Won && observe(won).turns == 8 && score(won) == 1
+    assert step(won, Action.East) == won
+
+    let dead = s
+    dead.health = 0
+    assert observe(step(dead, Action.West)).outcome == Outcome.Lost
+
+    // Carrying the relic one room from home: turn 300 still wins, or else loses.
+    while observe(s).turns < 299 { s = step(s, Action.Wait) }
+    assert observe(s).outcome == Outcome.Playing
+    assert observe(step(s, Action.West)).outcome == Outcome.Won
+    let late = step(s, Action.Wait)
+    assert observe(late).outcome == Outcome.Lost && observe(late).turns == 300 && score(late) == 0
+    assert step(late, Action.West) == late
+}
