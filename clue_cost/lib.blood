@@ -1,0 +1,155 @@
+/// A disposable clue-testing experiment; hidden truth never enters a policy.
+namespace clue_cost
+
+@derive(Copy, Eq, Show)
+pub enum Action { Test, Salt, Attack, Exit }
+@derive(Copy, Eq, Show)
+pub enum Outcome { Playing, Won, Lost }
+@derive(Copy, Eq, Show)
+pub enum Finding { Unknown, True, False }
+@derive(Copy, Eq, Show)
+pub struct State {
+    priv truth: bool, priv cost: u64, priv health: u64, priv turns: u64,
+    priv finding: Finding, priv committed: bool, priv blocked: bool,
+    priv strength: u64, priv outcome: Outcome,
+}
+@derive(Copy, Eq, Show)
+pub struct View {
+    pub health: u64, pub turns: u64, pub finding: Finding, pub committed: bool,
+    pub blocked: bool, pub ghost_present: bool, pub outcome: Outcome,
+}
+@derive(Copy, Eq, Show)
+pub struct Frame { pub action: Action, pub state: State, pub view: View, pub score: u64 }
+@derive(Copy, Eq, Show)
+pub enum Policy { Trust, Check, Ignore }
+@derive(Copy, Eq, Show)
+pub struct Result { pub outcome: Outcome, pub health: u64, pub turns: u64 }
+
+pub fn start(health: u64, truth: bool, cost: u64) -> State {
+    State { truth, cost, health, turns: 0, finding: Finding.Unknown,
+        committed: false, blocked: false, strength: 3, outcome: Outcome.Playing }
+}
+pub fn observe(s: State) -> View {
+    View { health: s.health, turns: s.turns, finding: s.finding, committed: s.committed,
+        blocked: s.blocked, ghost_present: s.strength > 0, outcome: s.outcome }
+}
+pub fn score(s: State) -> u64 { if s.outcome == Outcome.Won { 1 } else { 0 } }
+pub fn step(s: State, action: Action) -> State {
+    if s.outcome != Outcome.Playing { return s }
+    if action == Action.Test && (s.committed || s.finding != Finding.Unknown) { return s }
+    if action == Action.Salt && s.committed { return s }
+    if action == Action.Attack && s.blocked { return s }
+    if action == Action.Exit && !s.blocked && s.strength > 0 { return s }
+    let next = s
+    next.turns = next.turns + 1
+    match action {
+        Action.Test => {
+            next.finding = if s.truth { Finding.True } else { Finding.False }
+            if s.health <= s.cost { next.health = 0 } else { next.health = s.health - s.cost }
+        },
+        Action.Salt => {
+            next.committed = true
+            if s.truth { next.blocked = true } else { next.health = 0 }
+        },
+        Action.Attack => {
+            next.committed = true
+            if s.strength > 0 {
+                next.strength = s.strength - 1
+                if s.health <= 2 { next.health = 0 } else { next.health = s.health - 2 }
+            }
+        },
+        Action.Exit => { next.outcome = Outcome.Won },
+    }
+    if next.health == 0 { next.outcome = Outcome.Lost }
+    next
+}
+
+fn choose(v: View, policy: Policy) -> Action {
+    if policy == Policy.Check && v.finding == Finding.Unknown && !v.committed { return Action.Test }
+    if !v.committed && (policy == Policy.Trust || (policy == Policy.Check && v.finding == Finding.True)) {
+        return Action.Salt
+    }
+    if !v.blocked && v.ghost_present { return Action.Attack }
+    Action.Exit
+}
+pub fn play(health: u64, truth: bool, cost: u64, policy: Policy) -> Result {
+    let state = start(health, truth, cost)
+    while observe(state).outcome == Outcome.Playing {
+        state = step(state, choose(observe(state), policy))
+    }
+    let view = observe(state)
+    Result { outcome: view.outcome, health: view.health, turns: view.turns }
+}
+pub fn run(health: u64, truth: bool, cost: u64, actions: [Action]) -> Vec<Frame> {
+    let frames = Vec.new<Frame>()
+    let state = start(health, truth, cost)
+    for action in actions {
+        state = step(state, action)
+        frames.push(Frame { action, state, view: observe(state), score: score(state) })
+    }
+    frames
+}
+
+test "cost view isolation and action replay" {
+    for health in [4u64, 8] {
+        for cost in 0..3 {
+            let a = start(health, true, cost)
+            let b = start(health, false, cost)
+            assert observe(a) == observe(b)
+            let a = step(a, Action.Test)
+            let b = step(b, Action.Test)
+            assert observe(a).finding == Finding.True
+            assert observe(b).finding == Finding.False
+            assert observe(a).health == observe(b).health
+            assert step(a, Action.Test) == a
+            let actions = [Action.Test, Action.Attack, Action.Test, Action.Attack,
+                Action.Attack, Action.Exit, Action.Exit]
+            for truth in [true, false] {
+                let state = start(health, truth, cost)
+                let frames = run(health, truth, cost, actions)
+                for frame in frames {
+                    state = step(state, frame.action)
+                    assert state == frame.state
+                    assert observe(state) == frame.view
+                    assert score(state) == frame.score
+                }
+            }
+            let committed = step(start(health, true, cost), Action.Attack)
+            assert step(committed, Action.Test) == committed
+        }
+    }
+}
+
+test "cost literal scenario results" {
+    let won4 = Result { outcome: Outcome.Won, health: 4, turns: 2 }
+    let won8 = Result { outcome: Outcome.Won, health: 8, turns: 2 }
+    let lost1 = Result { outcome: Outcome.Lost, health: 0, turns: 1 }
+    let lost2 = Result { outcome: Outcome.Lost, health: 0, turns: 2 }
+    let win2 = Result { outcome: Outcome.Won, health: 2, turns: 4 }
+    let check_true4 = [Result { outcome: Outcome.Won, health: 4, turns: 3 },
+        Result { outcome: Outcome.Won, health: 3, turns: 3 },
+        Result { outcome: Outcome.Won, health: 2, turns: 3 }]
+    let check_true8 = [Result { outcome: Outcome.Won, health: 8, turns: 3 },
+        Result { outcome: Outcome.Won, health: 7, turns: 3 },
+        Result { outcome: Outcome.Won, health: 6, turns: 3 }]
+    let check_false4 = [Result { outcome: Outcome.Lost, health: 0, turns: 3 },
+        Result { outcome: Outcome.Lost, health: 0, turns: 3 },
+        Result { outcome: Outcome.Lost, health: 0, turns: 2 }]
+    let check_false8 = [Result { outcome: Outcome.Won, health: 2, turns: 5 },
+        Result { outcome: Outcome.Won, health: 1, turns: 5 },
+        Result { outcome: Outcome.Lost, health: 0, turns: 4 }]
+    for k in 0..3 {
+        assert play(4, true, k, Policy.Trust) == won4
+        assert play(8, true, k, Policy.Trust) == won8
+        assert play(4, false, k, Policy.Trust) == lost1
+        assert play(8, false, k, Policy.Trust) == lost1
+        assert play(4, true, k, Policy.Ignore) == lost2
+        assert play(4, false, k, Policy.Ignore) == lost2
+        assert play(8, true, k, Policy.Ignore) == win2
+        assert play(8, false, k, Policy.Ignore) == win2
+        assert play(4, true, k, Policy.Check) == check_true4[k]
+        assert play(8, true, k, Policy.Check) == check_true8[k]
+        assert play(4, false, k, Policy.Check) == check_false4[k]
+        assert play(8, false, k, Policy.Check) == check_false8[k]
+    }
+}
